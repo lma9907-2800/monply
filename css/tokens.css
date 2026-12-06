@@ -1,0 +1,38 @@
+/* monply 색·크기 토큰
+   색은 나중에 한 번에 정하기로 했으니, 여기 값만 바꾸면 앱 전체 색이 바뀌어요. */
+:root {
+  /* 기본 */
+  --c-main: #536B83;        /* 버튼·강조 */
+  --c-main-soft: #E7ECF1;   /* 선택된 칩·연한 강조 배경 */
+  --c-sub: #8A9FB3;         /* 막대·장식 (글자에는 쓰지 않음) */
+  --c-bg: #F7F8FA;          /* 전체 배경 */
+  --c-card: #FFFFFF;        /* 블록 배경 */
+  --c-block: #F2F4F6;       /* 입력칸·회색 블록 */
+  --c-text: #191F28;        /* 본문 글씨 */
+  --c-text2: #6B7A8A;       /* 보조 글씨 */
+  --c-text3: #A3AEB9;       /* 흐린 글씨 */
+  --c-line: #EEF1F4;        /* 아주 연한 구분 (거의 안 씀) */
+
+  /* 상태 */
+  --c-over: #EBB3AD;        /* 초과 막대 */
+  --c-over-bg: #FBEBEA;     /* 초과 배경 */
+  --c-over-text: #A74C44;   /* 초과 글씨 */
+  --c-ok-text: #4E7F63;     /* 남음·완료 글씨 */
+
+  /* 로고 (핑크는 로고에만) */
+  --c-brand: #B9657F;
+
+  /* 알림창 */
+  --c-notice-bg: rgba(40, 48, 60, 0.94);
+  --c-notice-text: #FFFFFF;
+  --c-dim: rgba(20, 25, 35, 0.42);
+
+  /* 모양 */
+  --r-lg: 22px;
+  --r-md: 16px;
+  --r-sm: 12px;
+  --shadow: 0 6px 24px rgba(30, 40, 60, 0.08);
+  --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+}
+
+/* 카테고리 기본 색 후보 (파스텔). 아이콘·글씨는 같은 색을 진하게 계산해서 씀 */

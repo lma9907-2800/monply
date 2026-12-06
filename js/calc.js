@@ -1,0 +1,254 @@
+// 계산: 잔고, 예산, 주간 한도, 카드 사용액, 확인할 항목
+import {
+  today, addDays, addMonths, diffDays, ym, dayOf, nextBizDay, weeksOf, inRange, sum, parse,
+} from './util.js';
+
+const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+
+export const groups = (s) => [...s.groups].sort(byOrder);
+export const cats = (s) => s.categories.filter((c) => !c.deleted).sort(byOrder);
+export const catsOf = (s, gid) => cats(s).filter((c) => c.groupId === gid);
+export const cat = (s, id) => s.categories.find((c) => c.id === id);
+export const accs = (s, type) =>
+  s.accounts.filter((a) => !a.deleted && (!type || a.type === type)).sort(byOrder);
+export const acc = (s, id) => s.accounts.find((a) => a.id === id);
+export const salaryAcc = (s) => accs(s).find((a) => a.isSalary) || accs(s, 'bank')[0];
+export const payOptions = (s) => accs(s).filter((a) => a.type === 'credit' || a.type === 'bank');
+export const payLabel = (s, id) => {
+  const a = acc(s, id);
+  if (!a) return '';
+  return a.name + (a.deleted ? ' (삭제됨)' : '');
+};
+export const accTypeLabel = { bank: '입출금', credit: '신용카드', saving: '저축·투자' };
+
+// 결제수단 → 실제로 돈이 빠지는 통장
+export const bankOfPay = (s, payId) => {
+  const a = acc(s, payId);
+  if (!a) return null;
+  return a.type === 'credit' ? a.payAccountId || null : a.id;
+};
+export const bankOfCat = (s, c) => bankOfPay(s, c?.defaultPayId) || salaryAcc(s)?.id || null;
+
+// ---------- 잔고 ----------
+// 입출금·저축 = 지금 있는 돈, 신용카드 = 아직 안 낸 사용액
+export function balances(s) {
+  const b = {};
+  for (const a of s.accounts) b[a.id] = Number(a.opening) || 0;
+  for (const e of s.entries) {
+    if (e.status !== 'done') continue;
+    const a = acc(s, e.payId);
+    if (a) b[a.id] += a.type === 'credit' ? e.amount : -e.amount;
+    if (e.toId && b[e.toId] !== undefined) b[e.toId] += e.amount;
+  }
+  for (const l of s.ledger) {
+    if (l.kind === 'income') b[l.toId] = (b[l.toId] || 0) + l.amount;
+    else if (l.kind === 'transfer') {
+      if (l.fromId) b[l.fromId] = (b[l.fromId] || 0) - l.amount;
+      if (l.toId) b[l.toId] = (b[l.toId] || 0) + l.amount;
+    } else if (l.kind === 'cardpay') {
+      if (l.fromId) b[l.fromId] = (b[l.fromId] || 0) - l.amount;
+      b[l.cardId] = (b[l.cardId] || 0) - l.amount;
+    }
+  }
+  return b;
+}
+
+// ---------- 예산 기간 ----------
+export const monthList = (s) => Object.values(s.months).sort((a, b) => (a.start < b.start ? -1 : 1));
+export const monthForDate = (s, d) => monthList(s).find((m) => inRange(d, m.start, m.end));
+export function currentMonth(s) {
+  const t = today();
+  const m = monthForDate(s, t);
+  if (m) return m;
+  const past = monthList(s).filter((x) => x.start <= t);
+  return past[past.length - 1] || monthList(s)[0] || null;
+}
+export const nextMonthOf = (s, m) => monthList(s).find((x) => x.start > m.end);
+
+export function newPeriod(s, after) {
+  // after: 직전 기간 (없으면 오늘 기준)
+  if (after) {
+    const start = addDays(after.end, 1);
+    const end = addDays(addMonths(start, 1), -1);
+    return { start, end };
+  }
+  const t = parse(today());
+  const day = s.settings.periodStartDay || 1;
+  let start = dayOf(t.getFullYear(), t.getMonth() + 1, day);
+  if (start > today()) start = addMonths(start, -1);
+  return { start, end: addDays(addMonths(start, 1), -1) };
+}
+export const keyOfPeriod = (p) => ym(p.end);
+
+export function blankMonth(p) {
+  return {
+    key: keyOfPeriod(p), start: p.start, end: p.end,
+    salary: 0, salaryReceived: false, carry: 0, extra: 0,
+    alloc: {}, weekLimits: {}, transfers: {}, cardMode: {},
+    leftoverMode: 'keep', confirmed: false, initial: null,
+    adjustments: [], weekHandled: {}, todos: [],
+  };
+}
+export const monthTotal = (m) => (Number(m.salary) || 0) + (Number(m.carry) || 0) + (Number(m.extra) || 0);
+export const allocTotal = (m) => sum(Object.values(m.alloc || {}));
+
+export const isDeferred = (s, m, payId) => {
+  const a = acc(s, payId);
+  return !!(a && a.type === 'credit' && m?.cardMode?.[a.id] === 'defer');
+};
+
+// 이 기간 동안 카테고리별 예산·쓴 돈·예정·남은 예산
+export function monthStats(s, m) {
+  const by = {};
+  const ensure = (id) => (by[id] ||= { budget: 0, spent: 0, planned: 0, left: 0 });
+  for (const c of cats(s)) ensure(c.id);
+  for (const [id, v] of Object.entries(m.alloc || {})) ensure(id).budget = Number(v) || 0;
+  for (const e of s.entries) {
+    if (!inRange(e.date, m.start, m.end) || !e.categoryId) continue;
+    if (isDeferred(s, m, e.payId)) continue;
+    const t = ensure(e.categoryId);
+    if (e.status === 'done') t.spent += e.amount;
+    else t.planned += e.amount;
+  }
+  for (const t of Object.values(by)) t.left = t.budget - t.spent - t.planned;
+  const total = { budget: 0, spent: 0, planned: 0, left: 0 };
+  for (const [id, t] of Object.entries(by)) {
+    if (!cat(s, id)) continue;
+    total.budget += t.budget; total.spent += t.spent; total.planned += t.planned; total.left += t.left;
+  }
+  const byGroup = {};
+  for (const g of s.groups) {
+    const t = { budget: 0, spent: 0, planned: 0, left: 0 };
+    for (const c of catsOf(s, g.id)) {
+      const x = by[c.id];
+      t.budget += x.budget; t.spent += x.spent; t.planned += x.planned; t.left += x.left;
+    }
+    byGroup[g.id] = t;
+  }
+  return { by, total, byGroup };
+}
+
+// ---------- 주간 ----------
+export const weeklyCats = (s) => cats(s).filter((c) => c.weekly);
+export const weeklyBudget = (s, m) => sum(weeklyCats(s), (c) => m.alloc?.[c.id] || 0);
+
+export function defaultWeekLimits(m, total) {
+  const ws = weeksOf(m.start, m.end);
+  const days = sum(ws, (w) => w.days);
+  const out = {};
+  let used = 0;
+  ws.forEach((w, i) => {
+    const v = i === ws.length - 1 ? total - used : Math.round((total * w.days) / days / 1000) * 1000;
+    out[w.start] = v;
+    used += v;
+  });
+  return out;
+}
+
+export function weekInfo(s, m) {
+  const wcats = new Set(weeklyCats(s).map((c) => c.id));
+  const total = weeklyBudget(s, m);
+  const limits = Object.keys(m.weekLimits || {}).length ? m.weekLimits : defaultWeekLimits(m, total);
+  return weeksOf(m.start, m.end).map((w, i) => {
+    let spent = 0, planned = 0;
+    for (const e of s.entries) {
+      if (!wcats.has(e.categoryId) || !inRange(e.date, w.start, w.end)) continue;
+      if (isDeferred(s, m, e.payId)) continue;
+      if (e.status === 'done') spent += e.amount; else planned += e.amount;
+    }
+    const limit = Number(limits[w.start]) || 0;
+    return { ...w, idx: i, limit, spent, planned, left: limit - spent - planned };
+  });
+}
+
+// ---------- 신용카드 ----------
+// payYm(결제하는 달)의 사용 기간
+export function cardPeriod(card, payYm) {
+  const [y, mo] = payYm.split('-').map(Number);
+  const before = Number(card.useMonthsBefore ?? 1);
+  const startDay = Number(card.useStartDay || 1);
+  const base = dayOf(y, mo, 1);
+  const sm = addMonths(base, -before);
+  const start = dayOf(Number(sm.slice(0, 4)), Number(sm.slice(5, 7)), startDay);
+  const end = addDays(addMonths(start, 1), -1);
+  return { start, end };
+}
+export const cardUsage = (s, cardId, p) =>
+  sum(s.entries.filter((e) => e.payId === cardId && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount);
+export function cardNow(card, t = today()) {
+  for (let k = 0; k < 4; k++) {
+    const payYm = ym(addMonths(t.slice(0, 8) + '01', k));
+    const p = cardPeriod(card, payYm);
+    if (inRange(t, p.start, p.end)) return { ...p, payYm };
+  }
+  return null;
+}
+export const cardDue = (card, payYm) => {
+  const [y, mo] = payYm.split('-').map(Number);
+  return nextBizDay(dayOf(y, mo, Number(card.payDay || 1)));
+};
+
+// ---------- 자동이체 ----------
+export function autoDates(auto, start, end) {
+  const out = [];
+  let cur = start.slice(0, 8) + '01';
+  while (cur <= end) {
+    const [y, mo] = cur.split('-').map(Number);
+    const raw = dayOf(y, mo, Number(auto.day || 1));
+    if (inRange(raw, start, end)) out.push(nextBizDay(raw));
+    cur = addMonths(cur, 1);
+  }
+  return out;
+}
+export function autoEstimate(s, auto) {
+  if (!auto.variable) return Number(auto.amount) || 0;
+  const past = s.entries
+    .filter((e) => e.autoId === auto.id && e.status === 'done')
+    .sort((a, b) => (a.date < b.date ? 1 : -1))
+    .slice(0, 3);
+  if (!past.length) return Number(auto.amount) || 0;
+  return Math.round(sum(past, (e) => e.amount) / past.length / 10) * 10;
+}
+export const autosOn = (s) => s.autos.filter((a) => a.active !== false);
+
+// ---------- 확인할 항목 (홈 "나갔나요?") ----------
+export function confirmItems(s, t = today()) {
+  const out = [];
+  const snooze = s.settings.snooze || {};
+  for (const e of s.entries) {
+    if (e.status !== 'planned' || !e.autoId || e.date > t) continue;
+    if (e.snoozeUntil && e.snoozeUntil > t) continue;
+    out.push({ type: 'auto', key: 'e:' + e.id, entry: e, date: e.date, late: diffDays(e.date, t) > 3 });
+  }
+  for (const card of accs(s, 'credit')) {
+    if (!card.payDay) continue;
+    for (const k of [-1, 0]) {
+      const payYm = ym(addMonths(t.slice(0, 8) + '01', k));
+      const due = cardDue(card, payYm);
+      if (due > t || (card.since && due < card.since)) continue;
+      if (s.ledger.some((l) => l.kind === 'cardpay' && l.cardId === card.id && l.payYm === payYm)) continue;
+      const key = `c:${card.id}:${payYm}`;
+      if (snooze[key] && snooze[key] > t) continue;
+      const p = cardPeriod(card, payYm);
+      let amount = cardUsage(s, card.id, p);
+      if (card.since && p.start < card.since && k === 0) amount += Number(card.opening) || 0;
+      out.push({ type: 'card', key, card, payYm, period: p, amount, date: due, late: diffDays(due, t) > 3 });
+    }
+  }
+  for (const m of monthList(s)) {
+    for (const td of m.todos || []) {
+      if (td.done) continue;
+      const key = 't:' + td.id;
+      if (snooze[key] && snooze[key] > t) continue;
+      out.push({ type: 'todo', key, todo: td, month: m, date: td.date || m.start, late: false });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+// 예정 지출 중 이 지출과 맞을 만한 것
+export function findPlannedMatch(s, { date, categoryIds }) {
+  return s.entries
+    .filter((e) => e.status === 'planned' && categoryIds.includes(e.categoryId) && Math.abs(diffDays(e.date, date)) <= 3)
+    .sort((a, b) => Math.abs(diffDays(a.date, date)) - Math.abs(diffDays(b.date, date)))[0];
+}

@@ -1,0 +1,185 @@
+// 홈
+import { store, exportBackup } from '../store.js';
+import { h, bar, dot, catBadge, pickSheet, notice } from '../ui.js';
+import { ICON } from '../icons.js';
+import { won, today, short, diffDays, monthLabel, addDays, md, inRange } from '../util.js';
+import * as C from '../calc.js';
+import { confirmCard, completeSheet } from './sheets.js';
+import { openEntry } from './entry.js';
+import { openSettings } from './settings.js';
+import { openWizard } from './wizard.js';
+
+let showAllConfirm = false;
+
+export function render(s, app) {
+  const t = today();
+  const m = C.currentMonth(s);
+  const out = [];
+
+  out.push(h('div.top',
+    h('img.logo', { src: 'icons/logo.svg', alt: '' }),
+    h('h1', 'monply.'),
+    h('button.icon-btn', { onclick: () => openSettings(), html: ICON.gear, 'aria-label': '설정' })));
+
+  // 확인할 항목 (맨 위)
+  const items = C.confirmItems(s, t);
+  if (items.length) {
+    const shown = showAllConfirm ? items : items.slice(0, 2);
+    if (items.length > 1) out.push(h('div.section-label', `확인할 항목 ${items.length}건`));
+    shown.forEach((it) => out.push(confirmCard(s, it)));
+    if (items.length > 2) {
+      out.push(h('button.text-btn.gray', {
+        style: { display: 'block', margin: '0 auto' },
+        onclick: () => { showAllConfirm = !showAllConfirm; app.render(); },
+      }, showAllConfirm ? '접기' : `${items.length - 2}건 더 보기`));
+    }
+  }
+
+  // 백업 알림
+  const last = s.settings.lastBackup;
+  const days = last ? diffDays(last.slice(0, 10), t) : null;
+  if (s.entries.length >= 3 && (days === null || days >= 14)) {
+    out.push(h('div.banner',
+      h('span', '💾'),
+      h('span', { style: { flex: 1 } }, days === null ? '아직 백업한 적이 없어요' : `마지막 백업이 ${days}일 전이에요`),
+      h('button.text-btn', { onclick: () => exportBackup().then((ok) => ok && notice('백업 파일을 만들었어요')) }, '백업')));
+  }
+
+  if (!m) {
+    out.push(h('button.next-card', { onclick: () => openWizard() },
+      h('div', { style: { flex: 1 } }, h('div', { style: { fontWeight: 700 } }, '이번 달 예산 짜기'), h('div.sub', '월급과 이월금으로 이번 달 계획을 세워요')),
+      h('span', '›')));
+    out.push(h('div.empty-box', '예산을 짜면 여기에 남은 예산이 보여요'));
+    return out;
+  }
+
+  // 다음 달 예산 (끝나기 3일 전부터)
+  const next = C.nextMonthOf(s, m);
+  if (diffDays(t, m.end) <= 3 && !(next && next.confirmed)) {
+    const p = next || C.newPeriod(s, m);
+    out.push(h('button.next-card', { onclick: () => openWizard({ after: m }) },
+      h('div', { style: { flex: 1 } },
+        h('div', { style: { fontWeight: 700 } }, `${monthLabel(C.keyOfPeriod(p))} 예산 짜기`),
+        h('div.sub', `${short(p.start)} ~ ${short(p.end)} · ${m.end === t ? '오늘' : diffDays(t, m.end) + '일 뒤'} 이번 기간이 끝나요`)),
+      h('span', '›')));
+  }
+  if (!m.confirmed) {
+    out.push(h('button.next-card', { onclick: () => openWizard({ key: m.key }) },
+      h('div', { style: { flex: 1 } }, h('div', { style: { fontWeight: 700 } }, `${monthLabel(m.key)} 예산 마저 짜기`), h('div.sub', '아직 확정하지 않았어요')),
+      h('span', '›')));
+  }
+
+  // 지난주 정리 (매번 물어보기)
+  const weeks = C.weekInfo(s, m);
+  const lastWeek = weeks.filter((w) => w.end < t).pop();
+  const nextWeeks = weeks.filter((w) => w.start > (lastWeek?.end || '0'));
+  if (lastWeek && !m.weekHandled?.[lastWeek.start] && lastWeek.limit && lastWeek.left !== 0 && nextWeeks.length) {
+    const diff = lastWeek.left;
+    out.push(h('div.confirm-card',
+      h('div.q', diff > 0 ? `지난주 ${won(diff)}원 남았어요` : `지난주 ${won(-diff)}원 더 썼어요`),
+      h('div.sub', diff > 0 ? '남은 돈을 어떻게 할까요?' : '넘친 만큼 남은 주에서 줄일게요. 잔고도 한번 확인해 보세요'),
+      h('div.btn-row', { style: { marginTop: '12px' } },
+        h('button.btn.gray.small', { onclick: () => handleWeek(m, lastWeek, nextWeeks, 'next') }, diff > 0 ? '다음 주로 넘김' : '다음 주에서 빼기'),
+        h('button.btn.small', { onclick: () => handleWeek(m, lastWeek, nextWeeks, 'spread') }, '남은 주에 골고루'))));
+  }
+
+  // 이번 주 / 이번 달 남은 예산
+  const st = C.monthStats(s, m);
+  const wk = weeks.find((w) => inRange(t, w.start, w.end));
+  out.push(h('div.block',
+    wk ? [
+      h('div.sub', `이번 주 남은 예산 · ${short(wk.start)}~${short(wk.end)}`),
+      h('div.big-num' + (wk.left < 0 ? '.over-text' : ''), won(wk.left) + '원'),
+      bar(wk.limit ? (wk.spent + wk.planned) / wk.limit : 0, { over: wk.left < 0, height: 10 }),
+      h('div.sub', { style: { marginTop: '6px' } }, `한도 ${won(wk.limit)} · 쓴 돈 ${won(wk.spent)}${wk.planned ? ' · 예정 ' + won(wk.planned) : ''}`),
+      h('div.spacer'),
+    ] : null,
+    h('div.row', { style: { padding: '0' } },
+      h('div.grow', h('div.sub', `${monthLabel(m.key)} 남은 예산`), h('div.mid-num' + (st.total.left < 0 ? '.over-text' : ''), won(st.total.left) + '원')),
+      h('div.r.sub', `${diffDays(t, m.end) + 1}일 남음`)),
+    h('button.btn.wide', { style: { marginTop: '16px' }, onclick: () => openEntry() }, '지출 기록')));
+
+  // 이번 주 예정
+  if (wk) {
+    const planned = s.entries.filter((e) => e.status === 'planned' && inRange(e.date, wk.start, wk.end)).sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (planned.length) {
+      out.push(h('div.block',
+        h('div.block-title', '이번 주 예정'),
+        planned.map((e) => {
+          const c = C.cat(s, e.categoryId);
+          return h('div.row',
+            h('button.circle', { onclick: () => completeSheet(e), 'aria-label': '완료' }),
+            h('div.grow', h('div.ellipsis', e.memo || c?.name), h('div.sub', `${short(e.date)} · ${c?.name || ''}`)),
+            h('div.r', won(e.amount)));
+        })));
+    }
+  }
+
+  // 카테고리별 남은 예산
+  const rows = C.cats(s).filter((c) => (st.by[c.id]?.budget || st.by[c.id]?.spent));
+  const live = rows.filter((c) => !c.groupId || C.groups(s)[0]?.id === c.groupId);
+  const list = live.length ? live : rows;
+  if (list.length) {
+    out.push(h('div.block',
+      h('div.block-title', '카테고리', h('button.more', { onclick: () => app.go('budget') }, '예산 보기 ›')),
+      list.map((c) => {
+        const x = st.by[c.id];
+        return h('div.row',
+          catBadge(c),
+          h('div.grow',
+            h('div', { style: { display: 'flex', justifyContent: 'space-between' } },
+              h('span', c.name), h('span' + (x.left < 0 ? '.over-text' : ''), { style: { fontWeight: 600 } }, won(x.left))),
+            h('div', { style: { marginTop: '6px' } }, bar(x.budget ? (x.spent + x.planned) / x.budget : x.spent ? 1 : 0, { color: c.color, over: x.left < 0, height: 6 }))));
+      })));
+  }
+
+  // 다가오는 자동이체
+  const upcoming = s.entries.filter((e) => e.status === 'planned' && e.autoId && e.date > t && e.date <= m.end)
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (upcoming.length) {
+    out.push(h('div.block',
+      h('div.block-title', '다가오는 자동이체'),
+      upcoming.slice(0, 6).map((e) => h('div.row',
+        h('div.sub', { style: { width: '44px' } }, short(e.date)),
+        h('div.grow.ellipsis', e.memo || C.cat(s, e.categoryId)?.name),
+        h('div.r', won(e.amount))))));
+  }
+
+  // 카드 실적
+  const cards = C.accs(s, 'credit').filter((c) => Number(c.perfTarget) > 0);
+  if (cards.length) {
+    out.push(h('div.block',
+      h('div.block-title', '카드 실적'),
+      cards.map((card) => {
+        const p = C.cardNow(card, t);
+        const used = p ? C.cardUsage(s, card.id, p) : 0;
+        const target = Number(card.perfTarget);
+        return h('div', { style: { padding: '6px 0' } },
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', marginBottom: '6px' } },
+            h('span', dot(card.color || '#C9CFD6', 10), ' ', card.name),
+            h('span.sub', used >= target ? '달성' : `${won(target - used)}원 남음`)),
+          bar(used / target, { color: card.color || 'var(--c-sub)', height: 8 }),
+          p ? h('div.sub', { style: { marginTop: '4px' } }, `${short(p.start)}~${short(p.end)} · ${won(used)} / ${won(target)}`) : null);
+      })));
+  }
+
+  return out;
+}
+
+function handleWeek(m, w, nextWeeks, mode) {
+  const diff = w.left;
+  store.commit((st) => {
+    const mm = st.months[m.key];
+    const lim = { ...C.weekInfo(st, mm).reduce((o, x) => ((o[x.start] = x.limit), o), {}) };
+    lim[w.start] -= diff;
+    if (mode === 'next') lim[nextWeeks[0].start] += diff;
+    else {
+      const each = Math.floor(diff / nextWeeks.length / 10) * 10;
+      nextWeeks.forEach((x, i) => (lim[x.start] += i === nextWeeks.length - 1 ? diff - each * (nextWeeks.length - 1) : each));
+    }
+    mm.weekLimits = lim;
+    mm.weekHandled = { ...(mm.weekHandled || {}), [w.start]: true };
+  }, { undo: true });
+  notice(mode === 'next' ? '다음 주 한도에 반영했어요' : '남은 주에 나눴어요', { undo: () => store.undo() });
+}
+void pickSheet; void addDays; void md;
