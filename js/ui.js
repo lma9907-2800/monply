@@ -88,6 +88,9 @@ export const rerenderLivePages = () => pages.forEach((p) => p.live && p.render()
 
 // ---------- 시트 (아래에서 올라오는 선택창) ----------
 export function openSheet({ title, render, onClose, tall = false }) {
+  // 지출 기록 화면의 고정 키패드는 시트가 떠 있는 동안 숨겼다가 닫히면 다시 열기
+  const pinnedField = Keypad.pinned ? Keypad.field : null;
+  Keypad.close();
   const body = h('div.sheet-body');
   const sheet = {
     closed: false, body,
@@ -99,6 +102,9 @@ export function openSheet({ title, render, onClose, tall = false }) {
       wrap.classList.remove('in');
       setTimeout(() => wrap.remove(), 260);
       onClose?.(val);
+      setTimeout(() => {
+        if (pinnedField && pinnedField.isConnected && !document.querySelector('.sheet-wrap.in, .dialog-wrap.in')) Keypad.open(pinnedField, { pinned: true });
+      }, 120);
     },
   };
   const panel = h('div.sheet' + (tall ? '.tall' : ''),
@@ -168,7 +174,7 @@ let noticeEl, noticeTimer;
 export function notice(msg, { undo, duration } = {}) {
   noticeEl?.remove();
   clearTimeout(noticeTimer);
-  const el = h('div.notice', { style: { zIndex: 9000 } },
+  const el = h('div.notice', { style: { zIndex: 9000 }, onclick: (e) => { if (!e.target.closest('.notice-undo')) hide(); } },
     h('span.notice-msg', msg),
     undo ? h('button.notice-undo', { onclick: () => { undo(); hide(); } }, '되돌리기') : null);
   const hide = () => {
@@ -178,7 +184,7 @@ export function notice(msg, { undo, duration } = {}) {
   document.body.append(el);
   noticeEl = el;
   requestAnimationFrame(() => el.classList.add('in'));
-  noticeTimer = setTimeout(hide, duration || (undo ? 5000 : 3200));
+  noticeTimer = setTimeout(hide, duration || (undo ? 7000 : 4500));
 }
 
 // ---------- 키패드 (앱 안 숫자판, 선택한 칸에 입력) ----------
@@ -289,6 +295,16 @@ export function bar(ratio, { color, over = false, height = 8 } = {}) {
     h('div.bar-fill' + (over ? '.over' : ''), { style: { width: r * 100 + '%', background: over ? null : color } }));
 }
 
+// 쓴 돈 + 예정을 한 막대에 (예정은 연한 색)
+export function bar2(spent, planned, limit, height = 8) {
+  const L = Math.max(limit || 0, 1);
+  const over = spent + planned > (limit || 0) && (spent + planned) > 0;
+  const sp = Math.min(1, Math.max(0, spent) / L), pl = Math.min(1 - sp, Math.max(0, planned) / L);
+  return h('div.bar', { style: { height: height + 'px', display: 'flex' } },
+    h('div.bar-fill' + (over ? '.over' : ''), { style: { width: sp * 100 + '%', borderRadius: 0 } }),
+    h('div.bar-plan' + (over ? '.over' : ''), { style: { width: pl * 100 + '%' } }));
+}
+
 // 글자 입력 칸
 export function textField({ value = '', placeholder = '', onInput, type = 'text' }) {
   return h('input.input', { type, value, placeholder, oninput: (e) => onInput(e.target.value) });
@@ -371,4 +387,23 @@ export function sortable(containers, { item = '.sort-item', handle = '.handle', 
       window.addEventListener('pointercancel', up);
     });
   }
+}
+
+// 일(1~31)만 고르는 드롭다운
+export function daySelect({ value, onChange, max = 31, suffix = '일', last = false }) {
+  const opts = [];
+  for (let i = 1; i <= max; i++) opts.push(h('option', { value: String(i), selected: Number(value) === i }, i + suffix));
+  return h('div.select-wrap',
+    h('select.input', { onchange: (e) => onChange(Number(e.target.value)) }, opts),
+    h('span.select-chev', '⌄'));
+}
+
+// 년·월·일 날짜 버튼 (숫자로 보이고, 누르면 캘린더)
+const DOWS = ['일', '월', '화', '수', '목', '금', '토'];
+export function dateButton(value, onChange) {
+  const [y, m, d] = value.split('-').map(Number);
+  const w = new Date(y, m - 1, d).getDay();
+  return h('label.date-btn',
+    h('span', `${y}.${m}.${d} (${DOWS[w]})`),
+    h('input', { type: 'date', value, onchange: (e) => e.target.value && onChange(e.target.value) }));
 }

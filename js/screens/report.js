@@ -11,7 +11,7 @@ export function render(s) {
   const init = m.initial?.alloc || m.alloc;
   out.push(h('div', { style: { padding: '0 20px 8px' } },
     h('div.sub', `${monthLabel(m.key)}에 쓴 돈`),
-    h('div.big-num', won(st.total.spent) + '원'),
+    h('div.big-num.u', won(st.total.spent) + '원'),
     h('div.sub', `처음 계획 ${won(Object.values(init).reduce((a, b) => a + (Number(b) || 0), 0))}원 · 중간에 바꾼 예산 ${m.adjustments.length}건`)));
   out.push(h('div.block',
     h('div.block-title', '묶음별'),

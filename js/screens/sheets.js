@@ -1,6 +1,6 @@
 // 여러 화면에서 같이 쓰는 시트들
 import { store } from '../store.js';
-import { h, openSheet, pickSheet, confirmDialog, notice, amountField, catBadge, dot, chip } from '../ui.js';
+import { h, openSheet, pickSheet, confirmDialog, notice, amountField, catBadge, dot, chip, Keypad } from '../ui.js';
 import { won, signWon, mdw, addDays, today, uid, short } from '../util.js';
 import * as C from '../calc.js';
 
@@ -34,16 +34,96 @@ export function pickCategory({ value, onPick, title = '카테고리' }) {
 }
 
 // ---------- 결제수단 고르기 ----------
-export function pickPay({ value, onPick, allowNone = false, title = '결제수단' }) {
+// rich: 페이 머니·포인트·페이에 연결한 카드까지 보여줌 (지출 기록용)
+export function pickPay({ value, onPick, allowNone = false, title = '결제수단', rich = false }) {
   const s = store.state;
-  const options = C.payOptions(s).map((a) => ({
-    value: a.id,
-    label: a.name,
-    sub: a.type === 'credit' ? '신용카드' : a.check ? '입출금 · 체크카드' : '입출금',
-    left: dot(a.color || '#C9CFD6', 12),
-  }));
+  const bal = C.balances(s), pts = C.pointBalances(s);
+  const options = [];
+  for (const a of C.payOptions(s)) {
+    const left = () => dot(a.color || '#C9CFD6', 12);
+    if (a.type !== 'pay') {
+      options.push({ value: a.id, label: a.name, sub: a.type === 'credit' ? '신용카드' : a.check ? '입출금 · 체크카드' : '입출금', left: left() });
+      continue;
+    }
+    options.push({ value: a.id, label: `${a.name} 머니`, sub: `페이 · 잔액 ${won(bal[a.id])}원`, left: left() });
+    if (!rich) continue;
+    if (pts[a.id] > 0 || Number(a.pointsOpening) > 0) options.push({ value: 'pt|' + a.id, label: `${a.name} 포인트`, sub: `포인트 ${won(pts[a.id])}`, left: left() });
+    for (const lid of a.links || []) {
+      const l = C.acc(s, lid);
+      if (l && !l.deleted) options.push({ value: `${lid}|${a.id}`, label: `${a.name} · ${l.name}`, sub: `연결한 ${l.type === 'credit' ? '카드' : '계좌'}로 결제`, left: left() });
+    }
+  }
   if (allowNone) options.push({ value: null, label: '없음', sub: '그때그때 고르기' });
   return pickSheet({ title, options, value, onPick });
+}
+
+// 결제수단 값 → 지출 기록 칸 (포인트 섞어 내기 포함)
+export function payFields(s, v, amount, mixPts = 0) {
+  const d = C.decodePay(v);
+  if (d.ptsAll) return { payId: d.payId, viaId: null, pts: amount, ptsFrom: d.payId };
+  const p = C.payOfValue(s, v);
+  const pts = p ? Math.min(Number(mixPts) || 0, amount) : 0;
+  return { payId: d.payId, viaId: d.viaId, pts, ptsFrom: pts ? p.id : null };
+}
+
+// 페이 머니가 모자라면 충전할지 물어보기. 계속 진행하면 true
+export async function ensurePayMoney(f, amount, date) {
+  const s = store.state;
+  const a = C.acc(s, f.payId);
+  if (!a || a.type !== 'pay') return true;
+  const cash = amount - (f.pts || 0);
+  const have = C.balances(s)[a.id];
+  if (cash <= have) return true;
+  const short = cash - have;
+  const unit = Number(a.chargeUnit) || 10000;
+  const charge = Math.ceil(short / unit) * unit;
+  const from = C.acc(s, a.chargeFromId);
+  Keypad.close();
+  const ok = await confirmDialog({
+    title: `${a.name} 머니가 ${won(short)}원 모자라요`,
+    body: from ? `${from.name}에서 ${won(charge)}원 충전하고 저장할까요?` : '충전 통장이 정해지지 않았어요. 그냥 저장할까요?',
+    ok: from ? '충전하고 저장' : '그냥 저장',
+    cancel: from ? '그냥 저장' : '취소',
+  });
+  if (ok && from) {
+    store.commit((st) => { st.ledger.push({ id: uid(), kind: 'transfer', charge: true, date: date || today(), fromId: from.id, toId: a.id, amount: charge, memo: '충전' }); });
+  }
+  return ok || !!from;
+}
+
+// 페이 충전
+export function chargeSheet(payId) {
+  const s = store.state;
+  const a = C.acc(s, payId);
+  const d = { amount: Number(a.chargeUnit) || 10000, fromId: a.chargeFromId, date: today() };
+  openSheet({
+    title: `${a.name} 충전`,
+    render: (sh) => {
+      const from = C.acc(store.state, d.fromId);
+      const amt = amountField({ value: d.amount, replaceOnType: true, onChange: (v) => (d.amount = v) });
+      return [
+        h('div.sub', { style: { marginBottom: '12px' } }, `지금 머니 ${won(C.balances(store.state)[a.id])}원`),
+        h('div.field', h('div.field-label', '충전 금액'), amt,
+          h('div.chips', { style: { marginTop: '8px' } }, [10000, 30000, 50000, 100000].map((v) =>
+            chip('+' + (v / 10000) + '만', false, () => { d.amount += v; amt.setValue(d.amount); })),
+            chip('지우기', false, () => { d.amount = 0; amt.setValue(0); }))),
+        h('div.field', h('div.field-label', '어느 통장에서'),
+          selectRow(dot(from?.color || '#ddd', 12), from?.name || '고르기', () => pickAccount({ value: d.fromId, types: ['bank'], onPick: (v) => { d.fromId = v; sh.render(); } }))),
+        h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
+        h('div.bottom-cta', h('button.btn.wide', {
+          onclick: () => {
+            if (!d.amount) return notice('금액을 적어 주세요');
+            if (!d.fromId) return notice('충전할 통장을 골라 주세요');
+            sh.close();
+            store.commit((st) => {
+              st.ledger.push({ id: uid(), kind: 'transfer', charge: true, date: d.date, fromId: d.fromId, toId: a.id, amount: d.amount, memo: '충전' });
+            }, { undo: true });
+            notice(`${a.name} ${won(d.amount)}원 충전했어요`, { undo: () => store.undo() });
+          },
+        }, '충전')),
+      ];
+    },
+  });
 }
 
 export function pickAccount({ value, onPick, types = ['bank', 'saving'], title = '통장' }) {
@@ -62,7 +142,7 @@ export const selectRow = (left, label, onclick) =>
 // ---------- 예정 → 완료 (실제 금액 적기) ----------
 export function completeSheet(entry, { onDone } = {}) {
   const s = store.state;
-  const d = { amount: entry.amount, date: entry.date > today() ? today() : entry.date, payId: entry.payId, memo: entry.memo || '' };
+  const d = { amount: entry.amount, date: entry.date > today() ? today() : entry.date, pay: C.encodePay(entry), memo: entry.memo || '' };
   const planned = entry.amount;
   return openSheet({
     title: (entry.memo || C.cat(s, entry.categoryId)?.name || '예정 지출') + ' 완료',
@@ -79,15 +159,17 @@ export function completeSheet(entry, { onDone } = {}) {
           amountField({ value: d.amount, onChange: (v) => { d.amount = v; paintDiff(); }, replaceOnType: true }), diffEl),
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
         h('div.field', h('div.field-label', '결제수단'),
-          selectRow(dot(C.acc(s, d.payId)?.color || '#ddd', 12), C.payLabel(s, d.payId), () => pickPay({ value: d.payId, onPick: (v) => { d.payId = v; sh.render(); } }))),
+          selectRow(dot(C.acc(s, C.decodePay(d.pay).payId)?.color || '#ddd', 12), C.payValueLabel(s, d.pay) || '고르기', () => pickPay({ rich: true, value: d.pay, onPick: (v) => { d.pay = v; sh.render(); } }))),
         h('div.field', h('div.field-label', '메모'),
           h('input.input', { value: d.memo, placeholder: '메모', oninput: (e) => (d.memo = e.target.value) })),
         h('div.bottom-cta', h('button.btn.wide', {
-          onclick: () => {
+          onclick: async () => {
+            const f = payFields(store.state, d.pay, d.amount);
+            if (!(await ensurePayMoney(f, d.amount, d.date))) return;
             sh.close();
             store.commit((st) => {
               const e = st.entries.find((x) => x.id === entry.id);
-              Object.assign(e, { status: 'done', plannedAmount: planned, amount: d.amount, date: d.date, payId: d.payId, memo: d.memo, snoozeUntil: null });
+              Object.assign(e, { status: 'done', plannedAmount: planned, amount: d.amount, date: d.date, ...f, memo: d.memo, snoozeUntil: null });
             }, { undo: true });
             notice('완료로 옮겼어요', { undo: () => store.undo() });
             const diff = d.amount - planned;
@@ -145,18 +227,23 @@ export function moveBudget(key, fromId, toId, amount, { silent = false } = {}) {
 // ---------- 지출 상세 (수정·삭제) ----------
 export function entrySheet(entry) {
   const s = store.state;
-  const d = { ...entry };
+  const d = { ...entry, pay: C.encodePay(entry), mix: entry.pts && entry.pts < entry.amount ? entry.pts : 0 };
   const isPlanned = entry.status === 'planned';
+  const isBack = entry.kind === 'payback';
   return openSheet({
-    title: isPlanned ? '예정 지출' : '지출',
+    title: isBack ? '페이백' : isPlanned ? '예정 지출' : '지출',
     render: (sh) => {
       const c = C.cat(s, d.categoryId);
       return [
         h('div.field', h('div.field-label', '금액'), amountField({ value: d.amount, onChange: (v) => (d.amount = v), replaceOnType: true })),
         h('div.field', h('div.field-label', '카테고리'),
           selectRow(c ? dot(c.color, 12) : null, c?.name || '선택', () => pickCategory({ value: d.categoryId, onPick: (v) => { d.categoryId = v; sh.render(); } }))),
-        h('div.field', h('div.field-label', '결제수단'),
-          selectRow(dot(C.acc(s, d.payId)?.color || '#ddd', 12), C.payLabel(s, d.payId), () => pickPay({ value: d.payId, onPick: (v) => { d.payId = v; sh.render(); } }))),
+        isBack
+          ? h('div.field', h('div.field-label', '들어온 곳'), h('div.select-row', C.entryPayLabel(s, d)))
+          : h('div.field', h('div.field-label', '결제수단'),
+            selectRow(dot(C.acc(s, C.decodePay(d.pay).payId)?.color || '#ddd', 12), C.payValueLabel(s, d.pay) || '고르기', () => pickPay({ rich: true, value: d.pay, onPick: (v) => { d.pay = v; d.mix = 0; sh.render(); } })),
+            C.payOfValue(s, d.pay) && !C.decodePay(d.pay).ptsAll ? h('div', { style: { marginTop: '8px' } }, h('div.sub', { style: { marginBottom: '6px' } }, '포인트로 같이 낸 금액'),
+              amountField({ value: d.mix, replaceOnType: true, onChange: (v) => (d.mix = v) })) : null),
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
         h('div.field', h('div.field-label', '메모'),
           h('input.input', { value: d.memo || '', placeholder: '메모', oninput: (e) => (d.memo = e.target.value) })),
@@ -172,13 +259,14 @@ export function entrySheet(entry) {
               notice('삭제했어요', { undo: () => store.undo() });
             },
           }, '삭제'),
-          isPlanned ? h('button.btn.soft', { onclick: () => { sh.close(); completeSheet({ ...entry, ...d }); } }, '완료하기') : null,
+          isPlanned ? h('button.btn.soft', { onclick: () => { sh.close(); completeSheet({ ...entry, amount: d.amount, date: d.date, memo: d.memo, categoryId: d.categoryId, ...payFields(store.state, d.pay, d.amount) }); } }, '완료하기') : null,
           h('button.btn', {
             onclick: () => {
               sh.close();
               store.commit((st) => {
                 const e = st.entries.find((x) => x.id === entry.id);
-                Object.assign(e, { amount: d.amount, categoryId: d.categoryId, payId: d.payId, date: d.date, memo: d.memo });
+                Object.assign(e, { amount: d.amount, categoryId: d.categoryId, date: d.date, memo: d.memo });
+                if (!isBack) Object.assign(e, payFields(st, d.pay, d.amount, d.mix));
               }, { undo: true });
               notice('고쳤어요', { undo: () => store.undo() });
             },

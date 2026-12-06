@@ -21,6 +21,7 @@ export const app = {
   tab: 'home',
   view: null,
   go(tab) {
+    if (this.tab === 'history' && tab !== 'history') history.ui.range = null;
     this.tab = tab;
     this.view.scrollTop = 0;
     this.render();

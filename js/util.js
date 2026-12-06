@@ -8,6 +8,13 @@ export const wonK = (n) => {
   const v = Math.round((n || 0) / 1000);
   return v.toLocaleString('ko-KR');
 };
+// 만 원 단위: 220,000 → 22만, 245,000 → 24.5만, 0 → 0
+export const wonMan = (n) => {
+  const v = Math.round((n || 0) / 1000) / 10;
+  if (!v) return '0';
+  const t = Math.abs(v).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+  return (v < 0 ? '−' : '') + t + '만';
+};
 export const signWon = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + won(Math.abs(n));
 
 export const esc = (s) =>

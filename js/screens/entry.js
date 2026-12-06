@@ -1,9 +1,9 @@
 // 지출 기록 (빠른 입력) + 간편 기록 (여러 건 한 번에)
 import { store } from '../store.js';
-import { h, pushPage, openSheet, amountField, chip, dot, notice, confirmDialog, Keypad, sortable } from '../ui.js';
+import { h, pushPage, openSheet, pickSheet, amountField, chip, dot, notice, confirmDialog, Keypad, sortable } from '../ui.js';
 import { won, today, uid, sum } from '../util.js';
 import * as C from '../calc.js';
-import { dateNav, pickPay, pickCategory, selectRow } from './sheets.js';
+import { dateNav, pickPay, pickCategory, selectRow, payFields, ensurePayMoney } from './sheets.js';
 
 const chipCats = (s) => {
   const order = s.settings.chipOrder || [];
@@ -14,9 +14,8 @@ const chipCats = (s) => {
   });
 };
 
-export function openEntry({ date } = {}) {
-  const s = store.state;
-  const d = { date: date || today(), amount: 0, cats: [], split: {}, payId: null, payTouched: false, memo: '' };
+export function openEntry({ date, mode = 'spend' } = {}) {
+  const d = { mode, date: date || today(), amount: 0, cats: [], split: {}, pay: null, payTouched: false, mix: 0, memo: '', into: null };
   let amountEl;
 
   const page = pushPage({
@@ -25,16 +24,17 @@ export function openEntry({ date } = {}) {
     back: '✕',
     render: (pg) => {
       const s = store.state;
+      const back = d.mode === 'back';
       const selected = d.cats.map((id) => C.cat(s, id)).filter(Boolean);
       amountEl = amountField({
-        value: d.amount, big: true, pinned: true, placeholder: '얼마 썼나요?', suffix: d.amount ? '원' : '',
+        value: d.amount, big: true, pinned: true, placeholder: back ? '얼마 돌려받았나요?' : '얼마 썼나요?', suffix: d.amount ? '원' : '',
         onChange: (v) => { d.amount = v; if (selected.length > 1) pg.render(); },
       });
 
       // 나눠 쓰기 (카테고리 여러 개)
       let splitRows = null;
       let restEl;
-      if (selected.length > 1) {
+      if (!back && selected.length > 1) {
         const others = selected.slice(0, -1);
         const rest = d.amount - sum(others, (c) => d.split[c.id] || 0);
         splitRows = h('div', { style: { margin: '4px 0 8px' } },
@@ -47,32 +47,52 @@ export function openEntry({ date } = {}) {
       }
 
       const combos = s.combos || [];
-      const payAcc = C.acc(s, d.payId);
+      const payA = C.acc(s, C.decodePay(d.pay).payId);
+      const payP = C.payOfValue(s, d.pay);
+      const canMix = !back && payP && !C.decodePay(d.pay).ptsAll && selected.length <= 1;
+      const ptsHave = payP ? C.pointBalances(s)[payP.id] : 0;
+
+      const catChips = h('div.chips', chipCats(s).map((c) => chip([dot(c.color), c.name], d.cats.includes(c.id), () => {
+        if (back) d.cats = d.cats.includes(c.id) ? [] : [c.id];
+        else d.cats = d.cats.includes(c.id) ? d.cats.filter((x) => x !== c.id) : [...d.cats, c.id];
+        if (!back && !d.payTouched) {
+          const first = C.cat(s, d.cats[0]);
+          d.pay = first?.defaultPayId || d.pay;
+        }
+        pg.render();
+      })));
+
       return [
         h('div.entry-top',
           dateNav(d.date, (v) => { d.date = v; pg.render(); }),
-          h('button.chip', { onclick: () => { pg.close(); openBatch({ date: d.date }); } }, '간편 기록')),
+          back ? h('span') : h('button.chip', { onclick: () => { pg.close(); openBatch({ date: d.date }); } }, '간편 기록')),
+        h('div', { style: { padding: '8px 20px 0' } },
+          h('div.seg', { style: { width: '180px' } },
+            h('button' + (!back ? '.on' : ''), { onclick: () => { d.mode = 'spend'; pg.render(); } }, '지출'),
+            h('button' + (back ? '.on' : ''), { onclick: () => { d.mode = 'back'; d.cats = d.cats.slice(0, 1); pg.render(); } }, '페이백'))),
         h('div.page-pad',
           amountEl,
           splitRows,
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', margin: '18px 0 10px' } },
-            h('span.field-label', { style: { margin: 0, flex: 1 } }, '카테고리', d.cats.length > 1 ? ' · 나눠서 기록' : ''),
-            combos.length ? h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => openCombos(d, pg) }, '자주 쓰는 조합') : null,
+            h('span.field-label', { style: { margin: 0, flex: 1 } }, back ? '어느 카테고리 할인인가요? (선택)' : '카테고리', !back && d.cats.length > 1 ? ' · 나눠서 기록' : ''),
+            !back && combos.length ? h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => openCombos(d, pg) }, '자주 쓰는 조합') : null,
             h('button.icon-btn', { style: { width: '32px', height: '32px', fontSize: '15px' }, onclick: () => orderSheet(pg), 'aria-label': '순서 바꾸기' }, '⚙')),
-          h('div.chips', chipCats(s).map((c) => chip([dot(c.color), c.name], d.cats.includes(c.id), () => {
-            d.cats = d.cats.includes(c.id) ? d.cats.filter((x) => x !== c.id) : [...d.cats, c.id];
-            if (!d.payTouched) {
-              const first = C.cat(s, d.cats[0]);
-              d.payId = first?.defaultPayId || d.payId;
-            }
-            pg.render();
-          }))),
-          h('div.field', { style: { marginTop: '20px' } }, h('div.field-label', '결제수단'),
-            selectRow(dot(payAcc?.color || '#ddd', 12), payAcc ? payAcc.name : '고르기',
-              () => pickPay({ value: d.payId, onPick: (v) => { d.payId = v; d.payTouched = true; pg.render(); } }))),
+          catChips,
+          back ? h('div.sub', { style: { marginTop: '8px' } }, '고르면 그 카테고리 쓴 돈에서 빠져요. 안 고르면 잔액만 늘어요.') : null,
+          back
+            ? h('div.field', { style: { marginTop: '20px' } }, h('div.field-label', '들어온 곳'),
+              selectRow(dot(C.acc(s, intoId(d.into))?.color || '#ddd', 12), intoLabel(s, d.into) || '고르기', () => pickInto(d, pg)))
+            : h('div.field', { style: { marginTop: '20px' } }, h('div.field-label', '결제수단'),
+              selectRow(dot(payA?.color || '#ddd', 12), C.payValueLabel(s, d.pay) || '고르기',
+                () => pickPay({ rich: true, value: d.pay, onPick: (v) => { d.pay = v; d.mix = 0; d.payTouched = true; pg.render(); } })),
+              canMix && ptsHave > 0 ? h('div', { style: { marginTop: '10px' } },
+                h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '6px' } },
+                  h('span.sub', { style: { flex: 1 } }, `포인트로 같이 내기 · 있는 포인트 ${won(ptsHave)}`),
+                  h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.mix = Math.min(ptsHave, d.amount); pg.render(); } }, '최대')),
+                amountField({ value: d.mix, replaceOnType: true, pinned: true, onChange: (v) => (d.mix = v) })) : null),
           h('div.field', h('div.field-label', '메모'),
-            h('input.input', { value: d.memo, placeholder: '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) }))),
-        h('div.bottom-cta', h('button.btn.wide', { onclick: () => save(d, pg) }, '저장')),
+            h('input.input', { value: d.memo, placeholder: back ? '예: 통신비 쿠폰팩, 모두의 카드' : '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) }))),
+        h('div.bottom-cta', h('button.btn.wide', { onclick: () => (back ? saveBack(d, pg) : save(d, pg)) }, '저장')),
       ];
     },
   });
@@ -80,12 +100,46 @@ export function openEntry({ date } = {}) {
   return page;
 }
 
+// 페이백 들어온 곳: 'id' (통장·페이 머니) 또는 'pt|payId' (포인트)
+const intoId = (v) => (v ? v.replace(/^pt\|/, '') : null);
+function intoLabel(s, v) {
+  if (!v) return '';
+  const a = C.acc(s, intoId(v));
+  return v.startsWith('pt|') ? `${a?.name} 포인트` : C.payLabel(s, a?.id);
+}
+function pickInto(d, pg) {
+  const s = store.state;
+  const opts = [];
+  for (const a of C.accs(s)) {
+    if (a.type === 'credit') continue;
+    if (a.type === 'pay') {
+      opts.push({ value: 'pt|' + a.id, label: `${a.name} 포인트`, left: dot(a.color || '#ccc', 12) });
+      opts.push({ value: a.id, label: `${a.name} 머니`, left: dot(a.color || '#ccc', 12) });
+    } else opts.push({ value: a.id, label: a.name, sub: C.accTypeLabel[a.type], left: dot(a.color || '#ccc', 12) });
+  }
+  pickSheet({ title: '어디로 들어왔나요?', options: opts, value: d.into, onPick: (v) => { d.into = v; pg.render(); } });
+}
+
+function saveBack(d, pg) {
+  if (!d.amount) return notice('금액을 적어 주세요');
+  if (!d.into) return pickInto(d, pg);
+  const pts = d.into.startsWith('pt|');
+  store.commit((st) => {
+    st.entries.push({
+      id: uid(), kind: 'payback', status: 'done', date: d.date, amount: d.amount, categoryId: d.cats[0] || null,
+      toId: pts ? null : d.into, toPts: pts ? intoId(d.into) : null, memo: d.memo,
+    });
+  }, { undo: true });
+  pg.close();
+  notice(`페이백 ${won(d.amount)}원 기록했어요`, { undo: () => store.undo() });
+}
+
 async function save(d, pg) {
   const s = store.state;
   if (!d.amount) return notice('금액을 적어 주세요');
   if (!d.cats.length) return notice('카테고리를 골라 주세요');
-  if (!d.payId) {
-    return pickPay({ value: null, onPick: (v) => { d.payId = v; d.payTouched = true; pg.render(); save(d, pg); } });
+  if (!d.pay) {
+    return pickPay({ rich: true, value: null, onPick: (v) => { d.pay = v; d.payTouched = true; pg.render(); save(d, pg); } });
   }
   // 나눠쓰기 금액
   const parts = [];
@@ -96,6 +150,17 @@ async function save(d, pg) {
     others.forEach((id) => d.split[id] && parts.push({ categoryId: id, amount: d.split[id] }));
     if (rest) parts.push({ categoryId: d.cats.at(-1), amount: rest });
   } else parts.push({ categoryId: d.cats[0], amount: d.amount });
+
+  // 포인트
+  const payP = C.payOfValue(s, d.pay);
+  if (d.mix && payP && d.mix > C.pointBalances(s)[payP.id]) return notice('가진 포인트보다 많아요');
+  const fields = parts.map((p) => payFields(s, d.pay, p.amount, parts.length === 1 ? d.mix : 0));
+  const ptsAll = C.decodePay(d.pay).ptsAll;
+  if (ptsAll && payP && d.amount > C.pointBalances(s)[payP.id]) {
+    const ok = await confirmDialog({ title: '포인트가 모자라요', body: `있는 포인트 ${won(C.pointBalances(s)[payP.id])}보다 많아요. 그대로 저장할까요?`, ok: '저장' });
+    if (!ok) return;
+  }
+  if (!(await ensurePayMoney({ ...fields[0], pts: sum(fields, (f) => f.pts) }, d.amount, d.date))) return;
 
   // 예정 지출과 맞는지
   let match = null;
@@ -115,11 +180,11 @@ async function save(d, pg) {
   store.commit((st) => {
     if (match) {
       const e = st.entries.find((x) => x.id === match.id);
-      Object.assign(e, { status: 'done', plannedAmount: e.amount, amount: parts[0].amount, date: d.date, payId: d.payId, memo: d.memo || e.memo });
+      Object.assign(e, { status: 'done', plannedAmount: e.amount, amount: parts[0].amount, date: d.date, ...fields[0], memo: d.memo || e.memo });
     } else {
-      for (const p of parts) {
-        st.entries.push({ id: uid(), date: d.date, amount: p.amount, categoryId: p.categoryId, payId: d.payId, memo: d.memo, status: 'done', splitId });
-      }
+      parts.forEach((p, i) => {
+        st.entries.push({ id: uid(), date: d.date, amount: p.amount, categoryId: p.categoryId, ...fields[i], memo: d.memo, status: 'done', splitId });
+      });
     }
   }, { undo: true });
   pg.close();
@@ -136,10 +201,10 @@ function openCombos(d, pg) {
         onclick: () => {
           sh.close();
           d.cats = c ? [c.id] : d.cats;
-          if (cb.payId) { d.payId = cb.payId; d.payTouched = true; }
+          if (cb.payId) { d.pay = cb.payId; d.mix = 0; d.payTouched = true; }
           pg.render();
         },
-      }, dot(c?.color || '#ccc', 12), h('div.pick-text', `${c?.name || '?'} · ${C.payLabel(s, cb.payId)}`));
+      }, dot(c?.color || '#ccc', 12), h('div.pick-text', `${c?.name || '?'} · ${C.payValueLabel(s, cb.payId)}`));
     })),
   });
 }
@@ -182,17 +247,17 @@ export function openBatch({ date } = {}) {
         h('div.page-pad',
           d.rows.map((r, i) => {
             const c = C.cat(s, r.categoryId);
-            const pay = C.acc(s, r.payId);
-            return h('div', { style: { background: 'var(--c-bg)', borderRadius: '18px', padding: '12px', marginBottom: '10px' } },
+            const pay = C.payValueLabel(s, r.payId);
+            return h('div', { style: { background: 'var(--c-panel)', borderRadius: '18px', padding: '12px', marginBottom: '10px' } },
               h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
                 h('div', { style: { flex: 1 } }, amountField({ value: r.amount, replaceOnType: true, onChange: (v) => { r.amount = v; sumEl.textContent = summary(); } })),
                 h('button.icon-btn', { onclick: () => { d.rows.splice(i, 1); pg.render(); }, 'aria-label': '줄 삭제' }, '✕')),
               h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px' } },
-                h('button.chip', { style: { background: '#fff' }, onclick: () => pickCategory({ value: r.categoryId, onPick: (v) => { r.categoryId = v; if (!r.payId) r.payId = C.cat(store.state, v)?.defaultPayId || null; pg.render(); } }) },
+                h('button.chip', { style: { background: 'var(--c-surface)' }, onclick: () => pickCategory({ value: r.categoryId, onPick: (v) => { r.categoryId = v; if (!r.payId) r.payId = C.cat(store.state, v)?.defaultPayId || null; pg.render(); } }) },
                   c ? [dot(c.color), c.name] : '카테고리'),
-                h('button.chip', { style: { background: '#fff' }, onclick: () => pickPay({ value: r.payId, onPick: (v) => { r.payId = v; pg.render(); } }) },
-                  pay ? pay.name : '결제수단'),
-                h('input.input', { style: { height: '36px', fontSize: '14px', background: '#fff', flex: 1, minWidth: 0 }, value: r.memo, placeholder: '메모', onfocus: () => Keypad.close(), oninput: (e) => (r.memo = e.target.value) })));
+                h('button.chip', { style: { background: 'var(--c-surface)' }, onclick: () => pickPay({ value: r.payId, rich: true, onPick: (v) => { r.payId = v; pg.render(); } }) },
+                  pay || '결제수단'),
+                h('input.input', { style: { height: '36px', fontSize: '14px', background: 'var(--c-surface)', flex: 1, minWidth: 0 }, value: r.memo, placeholder: '메모', onfocus: () => Keypad.close(), oninput: (e) => (r.memo = e.target.value) })));
           }),
           h('button.btn.gray.wide', { onclick: () => { d.rows.push(newRow()); pg.render(); } }, '+ 줄 추가')),
         h('div.bottom-cta', h('button.btn.wide', {
@@ -202,7 +267,7 @@ export function openBatch({ date } = {}) {
             const noPay = ok.find((r) => !r.payId);
             if (noPay) return notice('결제수단을 골라 주세요');
             store.commit((st) => {
-              for (const r of ok) st.entries.push({ id: uid(), date: d.date, amount: r.amount, categoryId: r.categoryId, payId: r.payId, memo: r.memo, status: 'done' });
+              for (const r of ok) st.entries.push({ id: uid(), date: d.date, amount: r.amount, categoryId: r.categoryId, ...payFields(st, r.payId, r.amount), memo: r.memo, status: 'done' });
             }, { undo: true });
             pg.close();
             notice(`${ok.length}건 · ${won(sum(ok, (r) => r.amount))}원 기록했어요`, { undo: () => store.undo() });

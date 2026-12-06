@@ -13,13 +13,54 @@ export const accs = (s, type) =>
   s.accounts.filter((a) => !a.deleted && (!type || a.type === type)).sort(byOrder);
 export const acc = (s, id) => s.accounts.find((a) => a.id === id);
 export const salaryAcc = (s) => accs(s).find((a) => a.isSalary) || accs(s, 'bank')[0];
-export const payOptions = (s) => accs(s).filter((a) => a.type === 'credit' || a.type === 'bank');
+export const payOptions = (s) => accs(s).filter((a) => a.type === 'credit' || a.type === 'bank' || a.type === 'pay');
 export const payLabel = (s, id) => {
   const a = acc(s, id);
   if (!a) return '';
-  return a.name + (a.deleted ? ' (삭제됨)' : '');
+  return a.name + (a.type === 'pay' ? ' 머니' : '') + (a.deleted ? ' (삭제됨)' : '');
 };
-export const accTypeLabel = { bank: '입출금', credit: '신용카드', saving: '저축·투자' };
+export const accTypeLabel = { bank: '입출금', credit: '신용카드', pay: '페이', saving: '저축·투자' };
+
+// ---------- 페이 결제수단 값 ----------
+// 'id'          : 통장·카드, 또는 페이 머니
+// 'id|payId'    : 페이에 연결한 카드·계좌로 결제 (예: 네이버페이 · 삼성카드)
+// 'pt|payId'    : 페이 포인트로 전액 결제
+export function decodePay(v) {
+  if (!v) return { payId: null, viaId: null, ptsAll: false };
+  if (v.startsWith('pt|')) return { payId: v.slice(3), viaId: null, ptsAll: true };
+  const [payId, viaId] = v.split('|');
+  return { payId, viaId: viaId || null, ptsAll: false };
+}
+export function encodePay(e) {
+  if (!e?.payId) return null;
+  if (e.pts && e.pts >= e.amount && e.ptsFrom) return 'pt|' + e.ptsFrom;
+  return e.viaId ? `${e.payId}|${e.viaId}` : e.payId;
+}
+export function payValueLabel(s, v) {
+  const d = decodePay(v);
+  const a = acc(s, d.payId);
+  if (!a) return '';
+  if (d.ptsAll) return a.name + ' 포인트';
+  if (d.viaId) return `${acc(s, d.viaId)?.name || '페이'} · ${a.name}`;
+  return payLabel(s, a.id);
+}
+// 이 결제수단에 얽힌 페이 (포인트를 섞어 낼 수 있는지)
+export function payOfValue(s, v) {
+  const d = decodePay(v);
+  if (d.viaId) return acc(s, d.viaId);
+  const a = acc(s, d.payId);
+  return a?.type === 'pay' ? a : null;
+}
+export function entryPayLabel(s, e) {
+  if (e.kind === 'payback') {
+    return e.toPts ? `${acc(s, e.toPts)?.name || ''} 포인트 적립` : `${payLabel(s, e.toId)}에 들어옴`;
+  }
+  let t = payValueLabel(s, encodePay(e));
+  if (e.pts && e.pts < e.amount) t += ` + 포인트 ${e.pts.toLocaleString('ko-KR')}`;
+  return t;
+}
+// 예산에 잡히는 금액 (페이백은 빼기)
+export const budgetAmount = (e) => (e.kind === 'payback' ? -e.amount : e.amount);
 
 // 결제수단 → 실제로 돈이 빠지는 통장
 export const bankOfPay = (s, payId) => {
@@ -28,6 +69,8 @@ export const bankOfPay = (s, payId) => {
   return a.type === 'credit' ? a.payAccountId || null : a.id;
 };
 export const bankOfCat = (s, c) => bankOfPay(s, c?.defaultPayId) || salaryAcc(s)?.id || null;
+// 이번 달에만 통장을 바꿔 둔 게 있으면 그걸로
+export const bankOfCatIn = (s, m, c) => m?.catBank?.[c?.id] || bankOfCat(s, c);
 
 // ---------- 잔고 ----------
 // 입출금·저축 = 지금 있는 돈, 신용카드 = 아직 안 낸 사용액
@@ -36,8 +79,13 @@ export function balances(s) {
   for (const a of s.accounts) b[a.id] = Number(a.opening) || 0;
   for (const e of s.entries) {
     if (e.status !== 'done') continue;
+    if (e.kind === 'payback') {
+      if (!e.toPts && e.toId) b[e.toId] = (b[e.toId] || 0) + e.amount;
+      continue;
+    }
+    const cash = e.amount - (Number(e.pts) || 0);
     const a = acc(s, e.payId);
-    if (a) b[a.id] += a.type === 'credit' ? e.amount : -e.amount;
+    if (a && cash) b[a.id] += a.type === 'credit' ? cash : -cash;
     if (e.toId && b[e.toId] !== undefined) b[e.toId] += e.amount;
   }
   for (const l of s.ledger) {
@@ -51,6 +99,18 @@ export function balances(s) {
     }
   }
   return b;
+}
+
+// 페이 포인트 잔액
+export function pointBalances(s) {
+  const p = {};
+  for (const a of s.accounts) if (a.type === 'pay') p[a.id] = Number(a.pointsOpening) || 0;
+  for (const e of s.entries) {
+    if (e.status !== 'done') continue;
+    if (e.kind === 'payback' && e.toPts) p[e.toPts] = (p[e.toPts] || 0) + e.amount;
+    else if (e.pts && e.ptsFrom) p[e.ptsFrom] = (p[e.ptsFrom] || 0) - e.pts;
+  }
+  return p;
 }
 
 // ---------- 예산 기간 ----------
@@ -107,8 +167,8 @@ export function monthStats(s, m) {
     if (!inRange(e.date, m.start, m.end) || !e.categoryId) continue;
     if (isDeferred(s, m, e.payId)) continue;
     const t = ensure(e.categoryId);
-    if (e.status === 'done') t.spent += e.amount;
-    else t.planned += e.amount;
+    if (e.status === 'done') t.spent += budgetAmount(e);
+    else t.planned += budgetAmount(e);
   }
   for (const t of Object.values(by)) t.left = t.budget - t.spent - t.planned;
   const total = { budget: 0, spent: 0, planned: 0, left: 0 };
@@ -154,7 +214,7 @@ export function weekInfo(s, m) {
     for (const e of s.entries) {
       if (!wcats.has(e.categoryId) || !inRange(e.date, w.start, w.end)) continue;
       if (isDeferred(s, m, e.payId)) continue;
-      if (e.status === 'done') spent += e.amount; else planned += e.amount;
+      if (e.status === 'done') spent += budgetAmount(e); else planned += budgetAmount(e);
     }
     const limit = Number(limits[w.start]) || 0;
     return { ...w, idx: i, limit, spent, planned, left: limit - spent - planned };
@@ -174,7 +234,7 @@ export function cardPeriod(card, payYm) {
   return { start, end };
 }
 export const cardUsage = (s, cardId, p) =>
-  sum(s.entries.filter((e) => e.payId === cardId && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount);
+  sum(s.entries.filter((e) => e.payId === cardId && e.kind !== 'payback' && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount - (Number(e.pts) || 0));
 export function cardNow(card, t = today()) {
   for (let k = 0; k < 4; k++) {
     const payYm = ym(addMonths(t.slice(0, 8) + '01', k));
@@ -249,6 +309,6 @@ export function confirmItems(s, t = today()) {
 // 예정 지출 중 이 지출과 맞을 만한 것
 export function findPlannedMatch(s, { date, categoryIds }) {
   return s.entries
-    .filter((e) => e.status === 'planned' && categoryIds.includes(e.categoryId) && Math.abs(diffDays(e.date, date)) <= 3)
+    .filter((e) => e.status === 'planned' && e.kind !== 'payback' && categoryIds.includes(e.categoryId) && Math.abs(diffDays(e.date, date)) <= 3)
     .sort((a, b) => Math.abs(diffDays(a.date, date)) - Math.abs(diffDays(b.date, date)))[0];
 }

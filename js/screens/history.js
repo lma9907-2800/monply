@@ -6,7 +6,7 @@ import * as C from '../calc.js';
 import { entrySheet, completeSheet, confirmCard } from './sheets.js';
 import { openBatch } from './entry.js';
 
-const ui = { key: null, tab: 'done', cat: null, q: '', searching: false };
+export const ui = { key: null, tab: 'done', cat: null, q: '', searching: false, range: null };
 
 function rangeOf(s, key) {
   const m = s.months[key];
@@ -17,7 +17,7 @@ function rangeOf(s, key) {
 
 export function render(s, app) {
   if (!ui.key) ui.key = C.currentMonth(s)?.key || ym(today());
-  const r = rangeOf(s, ui.key);
+  const r = ui.range || rangeOf(s, ui.key);
   const shift = (n) => { ui.key = ym(addMonths(ui.key + '-01', n)); app.render(); };
   const q = ui.q.trim();
 
@@ -26,7 +26,7 @@ export function render(s, app) {
     if (ui.cat && e.categoryId !== ui.cat) return false;
     if (q) {
       const c = C.cat(s, e.categoryId);
-      const hay = [e.memo, c?.name, C.payLabel(s, e.payId), String(e.amount)].join(' ');
+      const hay = [e.memo, c?.name, C.entryPayLabel(s, e), e.kind === 'payback' ? '페이백' : '', String(e.amount)].join(' ');
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -39,6 +39,8 @@ export function render(s, app) {
       h('h1', '내역'),
       h('button.icon-btn', { html: ICON.search, onclick: () => { ui.searching = !ui.searching; if (!ui.searching) ui.q = ''; app.render(); }, 'aria-label': '검색' }),
       h('button.chip', { onclick: () => openBatch() }, '간편 기록')),
+    ui.range ? h('div', { style: { display: 'flex', justifyContent: 'center', padding: '4px 0 10px' } },
+      h('button.chip.on', { onclick: () => { ui.range = null; app.render(); } }, `${ui.range.label}  ✕`)) :
     h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '0 0 6px' } },
       h('button.icon-btn', { onclick: () => shift(-1) }, '‹'),
       h('div', { style: { fontWeight: 700, fontSize: '17px', minWidth: '120px', textAlign: 'center' } },
@@ -64,7 +66,7 @@ export function render(s, app) {
     }
   }
 
-  const total = sum(list, (e) => e.amount);
+  const total = sum(list, (e) => C.budgetAmount(e));
   out.push(h('div', { style: { padding: '12px 20px 0', display: 'flex', justifyContent: 'space-between' } },
     h('span.sub', ui.tab === 'done' ? `${list.length}건` : `예정 ${list.length}건`),
     h('span', { style: { fontWeight: 700 } }, won(total) + '원')));
@@ -79,7 +81,7 @@ export function render(s, app) {
   for (const e of list) (byDate[e.date] ||= []).push(e);
   const box = h('div.block.flat');
   for (const [date, es] of Object.entries(byDate)) {
-    box.append(h('div.day-head', h('span', date === t ? '오늘 · ' + mdw(date) : mdw(date)), h('span', won(sum(es, (e) => e.amount)))));
+    box.append(h('div.day-head', h('span', date === t ? '오늘 · ' + mdw(date) : mdw(date)), h('span', won(sum(es, (e) => C.budgetAmount(e))))));
     for (const e of es) {
       const c = C.cat(s, e.categoryId);
       const late = e.status === 'planned' && e.autoId && diffDays(e.date, t) > 3;
@@ -88,10 +90,10 @@ export function render(s, app) {
           ? h('button.circle', { onclick: (ev) => { ev.stopPropagation(); completeSheet(e); }, 'aria-label': '완료하기' })
           : catBadge(c),
         h('button.grow', { style: { textAlign: 'left' }, onclick: () => entrySheet(e) },
-          h('div.ellipsis', e.memo || c?.name || '기타', late ? h('span.tag.warn', '확인 필요') : null, e.splitId ? h('span.tag', '나눔') : null),
-          h('div.sub.ellipsis', [c?.name, C.payLabel(s, e.payId)].filter(Boolean).join(' · '))),
-        h('button.amt-col', { onclick: () => entrySheet(e) },
-          won(e.amount),
+          h('div.ellipsis', e.memo || c?.name || (e.kind === 'payback' ? '페이백' : '기타'), e.kind === 'payback' ? h('span.tag', '페이백') : null, late ? h('span.tag.warn', '확인 필요') : null, e.splitId ? h('span.tag', '나눔') : null),
+          h('div.sub.ellipsis', [c?.name, C.entryPayLabel(s, e)].filter(Boolean).join(' · '))),
+        h('button.amt-col' + (e.kind === 'payback' ? '.ok-text' : ''), { onclick: () => entrySheet(e) },
+          (e.kind === 'payback' ? '+' : '') + won(e.amount),
           e.plannedAmount && e.plannedAmount !== e.amount ? h('div.sub', { style: { fontWeight: 400, textAlign: 'right' } }, '예정 ' + won(e.plannedAmount)) : null)));
     }
   }

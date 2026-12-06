@@ -1,13 +1,15 @@
 // 예산 탭
 import { store } from '../store.js';
-import { h, underlineTabs, dot, bar, openSheet, pickSheet, amountField, chip, confirmDialog, notice } from '../ui.js';
+import { h, underlineTabs, dot, bar, bar2, openSheet, pickSheet, amountField, chip, confirmDialog, notice } from '../ui.js';
 import { ICON } from '../icons.js';
-import { won, wonK, monthLabel, short, today, uid } from '../util.js';
+import { won, wonMan, monthLabel, short, today, uid } from '../util.js';
 import * as C from '../calc.js';
 import { moveBudget } from './sheets.js';
 import { openWizard } from './wizard.js';
+import { renderWeekly } from './weekly.js';
 
-const ui = { key: null, group: null, weekOpen: false };
+export const ui = { key: null, group: null, view: 'week' };
+export const showBudget = (app, view = 'week') => { ui.view = view; ui.key = null; app.go('budget'); };
 
 export function render(s, app) {
   const cur = C.currentMonth(s);
@@ -35,30 +37,15 @@ export function render(s, app) {
         }),
       }, `${monthLabel(m.key)} 예산`, h('span', { style: { width: '22px', display: 'inline-grid', color: 'var(--c-text3)' }, html: ICON.down })),
       h('button.icon-btn', { html: ICON.plus, 'aria-label': '예산 메뉴', onclick: () => menu(s, m) })),
-    h('div', { style: { padding: '0 20px 8px' } },
-      h('div.sub', '남은 예산'),
-      h('div.big-num' + (st.total.left < 0 ? '.over-text' : ''), won(st.total.left) + '원'),
-      h('div.sub', `예산 ${won(st.total.budget)} · 쓴 돈 ${won(st.total.spent)} · 예정 ${won(st.total.planned)}`),
-      !m.confirmed ? h('button.text-btn', { onclick: () => openWizard({ key: m.key }) }, '아직 확정 전이에요 · 마저 짜기 ›') : null),
+    underlineTabs([{ value: 'week', label: '주간' }, { value: 'month', label: '월간' }], ui.view, (v) => { ui.view = v; app.view.scrollTop = 0; app.render(); }),
   ];
-
-  // 주간 한도 (접어두기)
-  const weeks = C.weekInfo(s, m);
-  if (C.weeklyCats(s).length) {
-    const t = today();
-    const now = weeks.find((w) => t >= w.start && t <= w.end);
-    out.push(h('div.block', { style: { padding: '4px 20px' } },
-      h('button.row', { style: { width: '100%' }, onclick: () => { ui.weekOpen = !ui.weekOpen; app.render(); } },
-        h('div.grow', { style: { textAlign: 'left', fontWeight: 600 } }, '주간 한도'),
-        h('span.sub', now ? `이번 주 ${won(now.left)}` : `${weeks.length}주`),
-        h('span', { style: { width: '20px', display: 'inline-grid', color: 'var(--c-text3)', transform: ui.weekOpen ? 'rotate(180deg)' : '' }, html: ICON.down })),
-      ui.weekOpen ? h('div', { style: { paddingBottom: '12px' } },
-        weeks.map((w) => h('div.week-row',
-          h('span.lbl', `${short(w.start)}~${short(w.end).split('.').pop()}`),
-          bar(w.limit ? (w.spent + w.planned) / w.limit : 0, { over: w.left < 0, height: 8 }),
-          h('span.val' + (w.left < 0 ? '.over-text' : ''), won(w.limit)))),
-        h('div.sub', { style: { marginTop: '4px' } }, '막대는 쓴 돈+예정, 숫자는 한도예요')) : null));
-  }
+  if (ui.view === 'week') return [...out, ...renderWeekly(s, m, app)];
+  out.push(
+    h('div.block.t-sum', { style: { marginTop: '14px' } },
+      h('div.sub', '남은 예산'),
+      h('div.big-num.u' + (st.total.left < 0 ? '.over-text' : ''), won(st.total.left) + '원'),
+      h('div.sub', `예산 ${won(st.total.budget)} · 쓴 돈 ${won(st.total.spent)} · 예정 ${won(st.total.planned)}`),
+      !m.confirmed ? h('button.text-btn', { onclick: () => openWizard({ key: m.key }) }, '아직 확정 전이에요 · 마저 짜기 ›') : null));
 
   // 묶음 탭 + 표
   out.push(underlineTabs(groups.map((g) => ({ value: g.id, label: g.name })), ui.group, (v) => { ui.group = v; app.render(); }));
@@ -72,14 +59,14 @@ export function render(s, app) {
           const x = st.by[c.id];
           return h('tr.click', { onclick: () => adjustSheet(c.id, m.key) },
             h('td.name', dot(c.color), c.name),
-            h('td', wonK(x.budget)),
-            h('td', wonK(x.spent)),
-            h('td.muted', wonK(x.planned)),
-            h('td.left-col' + (x.left < 0 ? '.over-text' : ''), wonK(x.left)));
+            h('td', wonMan(x.budget)),
+            h('td', wonMan(x.spent)),
+            h('td.muted', wonMan(x.planned)),
+            h('td.left-col' + (x.left < 0 ? '.over-text' : ''), wonMan(x.left)));
         }),
-        h('tr.total', h('td', '합계'), h('td', wonK(gt.budget)), h('td', wonK(gt.spent)), h('td.muted', wonK(gt.planned)),
-          h('td' + (gt.left < 0 ? '.over-text' : ''), wonK(gt.left))))),
-    h('div.sub', { style: { textAlign: 'right', marginTop: '4px' } }, '단위 천 원 · 줄을 누르면 예산을 옮겨요')));
+        h('tr.total', h('td', '합계'), h('td', wonMan(gt.budget)), h('td', wonMan(gt.spent)), h('td.muted', wonMan(gt.planned)),
+          h('td' + (gt.left < 0 ? '.over-text' : ''), wonMan(gt.left))))),
+    h('div.sub', { style: { textAlign: 'right', marginTop: '4px' } }, '만 원 단위 · 줄을 누르면 예산을 옮겨요')));
   return out;
 }
 
@@ -112,7 +99,7 @@ export function adjustSheet(catId, key) {
       const need = x.left < 0 ? -x.left : 0;
       if (!d.amount && need && d.mode === 'in') d.amount = need;
       return [
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '6px', textAlign: 'center', background: 'var(--c-bg)', borderRadius: '16px', padding: '12px 4px', marginBottom: '20px' } },
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '6px', textAlign: 'center', background: 'var(--c-panel)', borderRadius: '16px', padding: '12px 4px', marginBottom: '20px' } },
           [['예산', x.budget], ['쓴 돈', x.spent], ['예정', x.planned], ['남은 예산', x.left]].map(([l, v], i) =>
             h('div', h('div.sub', l), h('div' + (i === 3 && v < 0 ? '.over-text' : ''), { style: { fontWeight: i === 3 ? 700 : 600 } }, won(v))))),
         h('div.seg', { style: { marginBottom: '16px' } },
@@ -120,7 +107,7 @@ export function adjustSheet(catId, key) {
           h('button' + (d.mode === 'out' ? '.on' : ''), { onclick: () => { d.mode = 'out'; sh.render(); } }, '보내기')),
         h('div.field-label', d.mode === 'in' ? '어디서 가져올까요?' : '어디로 보낼까요?'),
         h('div.chips', { style: { marginBottom: '18px' } }, others.map((c) => chip(
-          [dot(c.color), c.name, h('span', { style: { opacity: 0.7, fontSize: '12px' } }, wonK(st.by[c.id].left))],
+          [dot(c.color), c.name, h('span', { style: { opacity: 0.7, fontSize: '12px' } }, wonMan(st.by[c.id].left))],
           d.otherId === c.id, () => { d.otherId = c.id; sh.render(); }))),
         h('div.field-label', '얼마나 옮길까요?'),
         amountField({ value: d.amount, replaceOnType: true, onChange: (v) => (d.amount = v) }),
@@ -146,7 +133,7 @@ async function confirmMove(key, fromId, toId, amount) {
   const m = s.months[key];
   const st = C.monthStats(s, m);
   const fc = C.cat(s, fromId), tc = C.cat(s, toId);
-  const fa = C.bankOfCat(s, fc), ta = C.bankOfCat(s, tc);
+  const fa = C.bankOfCatIn(s, m, fc), ta = C.bankOfCatIn(s, m, tc);
   let already = false;
   const line = (c, before, after) => h('div', { style: { display: 'flex', justifyContent: 'space-between', padding: '6px 0', color: 'var(--c-text)' } },
     h('span', dot(c.color), ' ', c.name), h('span', `${won(before)} → `, h('b', won(after))));
@@ -154,7 +141,7 @@ async function confirmMove(key, fromId, toId, amount) {
     h('div.sub', { style: { marginBottom: '6px' } }, '예산'),
     line(fc, st.by[fromId].budget, st.by[fromId].budget - amount),
     line(tc, st.by[toId].budget, st.by[toId].budget + amount),
-    fa && ta && fa !== ta ? h('div', { style: { background: 'var(--c-bg)', borderRadius: '12px', padding: '12px', marginTop: '12px' } },
+    fa && ta && fa !== ta ? h('div', { style: { background: 'var(--c-panel)', borderRadius: '12px', padding: '12px', marginTop: '12px' } },
       h('div', { style: { fontWeight: 600, color: 'var(--c-text)' } }, '통장 이체도 필요해요'),
       h('div.sub', `${C.payLabel(s, fa)} → ${C.payLabel(s, ta)} ${won(amount)}원`),
       h('button.check-row', { style: { padding: '10px 0 0' }, onclick: (e) => { already = !already; e.currentTarget.querySelector('.checkbox').classList.toggle('on', already); e.currentTarget.querySelector('.checkbox').textContent = already ? '✓' : ''; } },
@@ -170,3 +157,4 @@ async function confirmMove(key, fromId, toId, amount) {
   }
   notice(`${fc.name} → ${tc.name} ${won(amount)}원 옮겼어요${fa !== ta && !already ? ' · 이체는 홈에서 확인해요' : ''}`, { undo: () => store.undo() });
 }
+
