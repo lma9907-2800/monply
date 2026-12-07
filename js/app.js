@@ -17,6 +17,7 @@ const TABS = [
   { id: 'report', label: '월 정산', icon: 'report', mod: report },
 ];
 
+export const APP_VERSION = '2026.12.07-16';
 export const app = {
   tab: 'home',
   view: null,
@@ -34,7 +35,7 @@ export const app = {
     this.bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === this.tab));
   },
 };
-window.monply = { app, store };
+window.monply = { app, store, version: APP_VERSION };
 
 async function boot() {
   await store.load();
@@ -48,7 +49,13 @@ async function boot() {
   if (!store.state.settings.onboarded) startOnboarding(app);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // 앱을 다시 열 때마다 새 버전 확인
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+    // 새 버전이 설치되면 한 번 새로고침
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
   }
   // 날짜가 바뀌면 다시 그리기
   document.addEventListener('visibilitychange', () => { if (!document.hidden) app.render(); });

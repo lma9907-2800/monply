@@ -1,5 +1,5 @@
 // 오프라인에서도 열리게: 앱 파일을 저장해 두고, 인터넷이 되면 새 버전으로 갱신
-const CACHE = 'monply-v15';
+const CACHE = 'monply-v16';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'css/tokens.css', 'css/app.css',
@@ -18,8 +18,11 @@ self.addEventListener('activate', (e) => {
 // 인터넷 먼저, 안 되면 저장본
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // 브라우저 캐시를 건너뛰고 항상 새로 확인 (GitHub Pages는 10분간 캐시해서 업데이트가 늦게 보임)
+  const same = new URL(e.request.url).origin === self.location.origin;
+  const req = same ? fetch(e.request.url, { cache: 'no-cache' }) : fetch(e.request);
   e.respondWith(
-    fetch(e.request).then((r) => {
+    req.then((r) => {
       const copy = r.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return r;

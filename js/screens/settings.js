@@ -24,7 +24,8 @@ export function openSettings() {
           item('기간·백업', last ? `마지막 백업 ${last.slice(0, 10)}` : '아직 백업 안 함', () => openSection('기간·백업', renderBackup))),
         h('div', { style: { textAlign: 'center', padding: '24px 0' } },
           h('img', { src: 'icons/logo.svg', style: { height: '36px', opacity: 0.9 } }),
-          h('div.sub', 'monply. — 돈에도 계획이 필요하니까.')),
+          h('div.sub', 'monply. — 돈에도 계획이 필요하니까.'),
+          h('div.sub', { style: { marginTop: '4px', opacity: 0.6 } }, `버전 ${window.monply?.version || ''}`)),
       ];
     },
   });
