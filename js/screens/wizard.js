@@ -56,7 +56,7 @@ export function openWizard({ key, after, onFinish, mode } = {}) {
       const r = remain();
       const nextLabel = last ? (replan ? '다시 짠 예산 확정' : '예산 확정') : ui.step === 1 && r !== 0 ? `다음 · ${won(r)}원 ${r > 0 ? '남음' : '넘침'}` : '다음';
       return [
-        h('div.wiz-steps', STEP_NAMES.map((n, i) => h('button' + (i === ui.step ? '.on' : i <= ui.max ? '.done' : ''), {
+        h('div.wiz-steps', STEP_NAMES.map((n, i) => (bal && i === 3) ? null : h('button' + (i === ui.step ? '.on' : i <= ui.max ? '.done' : ''), {
           disabled: i > ui.max + 1, onclick: () => go(i),
         }, h('i'), n))),
         ...[].concat(body),
@@ -70,7 +70,7 @@ export function openWizard({ key, after, onFinish, mode } = {}) {
   const backBtn = page.el.querySelector('.page-back');
   backBtn.replaceWith(h('button.page-back', {
     onclick: async () => {
-      if (ui.step > 0) { ui.step--; page.render(); page.body.scrollTop = 0; return; }
+      if (ui.step > 0) { ui.step--; if (bal && ui.step === 3) ui.step = 2; page.render(); page.body.scrollTop = 0; return; }
       const ok = await confirmDialog({ title: '그만할까요?', body: '확정하기 전까지는 저장되지 않아요.', ok: '그만하기', cancel: '계속 짜기' });
       if (ok) page.close();
     },
@@ -79,6 +79,8 @@ export function openWizard({ key, after, onFinish, mode } = {}) {
   // 단계 이동: 앞으로 갈 때는 지나가는 단계마다 확인
   function go(target) {
     Keypad.close();
+    // 잔고로 다시 짜기는 돈이 이미 통장에 있으니 통장 쪼개기를 건너뜀
+    if (bal && target === 3) target = target > ui.step ? 4 : 2;
     if (target < 0 || target >= STEP_NAMES.length || target === ui.step) return;
     if (target > ui.step) {
       for (let i = ui.step; i < target; i++) {

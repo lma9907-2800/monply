@@ -15,7 +15,7 @@ const chipCats = (s) => {
 };
 
 export function openEntry({ date, mode = 'spend' } = {}) {
-  const d = { mode, date: date || today(), amount: 0, cats: [], split: {}, pay: null, payTouched: false, mix: 0, memo: '', into: null };
+  const d = { mode, date: date || today(), amount: 0, cats: [], split: {}, pay: null, payTouched: false, mix: 0, memo: '', into: null, noBal: null };
   let amountEl;
 
   const page = pushPage({
@@ -91,7 +91,8 @@ export function openEntry({ date, mode = 'spend' } = {}) {
                   h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.mix = Math.min(ptsHave, d.amount); pg.render(); } }, '최대')),
                 amountField({ value: d.mix, replaceOnType: true, pinned: true, onChange: (v) => (d.mix = v) })) : null),
           h('div.field', h('div.field-label', '메모'),
-            h('input.input', { value: d.memo, placeholder: back ? '예: 통신비 쿠폰팩, 모두의 카드' : '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) }))),
+            h('input.input', { value: d.memo, placeholder: back ? '예: 통신비 쿠폰팩, 모두의 카드' : '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) })),
+          back ? null : noBalRow(s, d, () => pg.render())),
         h('div.bottom-cta', h('button.btn.wide', { onclick: () => (back ? saveBack(d, pg) : save(d, pg)) }, '저장')),
       ];
     },
@@ -160,7 +161,8 @@ async function save(d, pg) {
     const ok = await confirmDialog({ title: '포인트가 모자라요', body: `있는 포인트 ${won(C.pointBalances(s)[payP.id])}보다 많아요. 그대로 저장할까요?`, ok: '저장' });
     if (!ok) return;
   }
-  if (!(await ensurePayMoney({ ...fields[0], pts: sum(fields, (f) => f.pts) }, d.amount, d.date))) return;
+  const noBal = isNoBal(s, d);
+  if (!noBal && !(await ensurePayMoney({ ...fields[0], pts: sum(fields, (f) => f.pts) }, d.amount, d.date))) return;
 
   // 예정 지출과 맞는지
   let match = null;
@@ -180,10 +182,13 @@ async function save(d, pg) {
   store.commit((st) => {
     if (match) {
       const e = st.entries.find((x) => x.id === match.id);
-      Object.assign(e, { status: 'done', plannedAmount: e.amount, amount: parts[0].amount, date: d.date, ...fields[0], memo: d.memo || e.memo });
+      Object.assign(e, { status: 'done', plannedAmount: e.amount, amount: parts[0].amount, date: d.date, ...fields[0], memo: d.memo || e.memo, noBalance: noBal || undefined });
+      C.shiftPreRebalance(st, e, 1);
     } else {
       parts.forEach((p, i) => {
-        st.entries.push({ id: uid(), date: d.date, amount: p.amount, categoryId: p.categoryId, ...fields[i], memo: d.memo, status: 'done', splitId });
+        const e = { id: uid(), date: d.date, amount: p.amount, categoryId: p.categoryId, ...fields[i], memo: d.memo, status: 'done', splitId, noBalance: noBal || undefined };
+        st.entries.push(e);
+        C.shiftPreRebalance(st, e, 1);
       });
     }
   }, { undo: true });
@@ -281,4 +286,20 @@ export function openBatch({ date } = {}) {
     },
   });
   var sumEl; // eslint-disable-line no-var
+}
+
+// 잔고에 이미 빠진 돈 (잔고는 그대로 두고 예산에만 기록)
+// 잔고로 다시 짠 날 이전 날짜면 기본으로 켜 둠
+export function isNoBal(s, d) {
+  if (d.noBal !== null && d.noBal !== undefined) return d.noBal;
+  const r = C.lastRebalance(C.monthForDate(s, d.date));
+  return !!(r && d.date <= r.date);
+}
+export function noBalRow(s, d, rerender) {
+  const on = isNoBal(s, d);
+  return h('button.check-row', { style: { width: '100%' }, onclick: () => { d.noBal = !on; rerender(); } },
+    h('span.checkbox' + (on ? '.on' : ''), on ? '✓' : ''),
+    h('div', { style: { flex: 1, textAlign: 'left' } },
+      h('div', '잔고에 이미 반영된 지출'),
+      h('div.sub', '통장 잔고는 그대로 두고 예산에만 기록해요')));
 }

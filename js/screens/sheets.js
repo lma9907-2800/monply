@@ -247,6 +247,9 @@ export function entrySheet(entry) {
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
         h('div.field', h('div.field-label', '메모'),
           h('input.input', { value: d.memo || '', placeholder: '메모', oninput: (e) => (d.memo = e.target.value) })),
+        !isPlanned && !isBack ? h('button.check-row', { style: { width: '100%' }, onclick: () => { d.noBalance = !d.noBalance; sh.render(); } },
+          h('span.checkbox' + (d.noBalance ? '.on' : ''), d.noBalance ? '✓' : ''),
+          h('div', { style: { flex: 1, textAlign: 'left' } }, h('div', '잔고에 이미 반영된 지출'), h('div.sub', '통장 잔고는 그대로 두고 예산에만 기록해요'))) : null,
         entry.plannedAmount && !isPlanned ? h('div.sub', { style: { marginBottom: '12px' } }, `예정 금액 ${won(entry.plannedAmount)}원`) : null,
         h('div.bottom-cta', h('div.btn-row',
           h('button.btn.danger', {
@@ -255,7 +258,10 @@ export function entrySheet(entry) {
               const ok = await confirmDialog({ title: '삭제할까요?', body: `${won(entry.amount)}원 · ${c?.name || ''}`, ok: '삭제', danger: true });
               if (!ok) return;
               sh.close();
-              store.commit((st) => { st.entries = st.entries.filter((x) => x.id !== entry.id); }, { undo: true });
+              store.commit((st) => {
+                C.shiftPreRebalance(st, st.entries.find((x) => x.id === entry.id), -1);
+                st.entries = st.entries.filter((x) => x.id !== entry.id);
+              }, { undo: true });
               notice('삭제했어요', { undo: () => store.undo() });
             },
           }, '삭제'),
@@ -265,7 +271,9 @@ export function entrySheet(entry) {
               sh.close();
               store.commit((st) => {
                 const e = st.entries.find((x) => x.id === entry.id);
-                Object.assign(e, { amount: d.amount, categoryId: d.categoryId, date: d.date, memo: d.memo });
+                C.shiftPreRebalance(st, e, -1);
+                Object.assign(e, { amount: d.amount, categoryId: d.categoryId, date: d.date, memo: d.memo, noBalance: d.noBalance || undefined });
+                C.shiftPreRebalance(st, e, 1);
                 if (!isBack) Object.assign(e, payFields(st, d.pay, d.amount, d.mix));
               }, { undo: true });
               notice('고쳤어요', { undo: () => store.undo() });

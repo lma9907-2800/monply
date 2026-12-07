@@ -61,6 +61,21 @@ export function entryPayLabel(s, e) {
   if (e.pts && e.pts < e.amount) t += ` + 포인트 ${e.pts.toLocaleString('ko-KR')}`;
   return t;
 }
+// 잔고로 다시 짜기 '전'에 쓴 돈인데 나중에 기록한 경우: 그 예산·쓴 돈 기록에 더해 줌
+export function lastRebalance(m) {
+  return (m?.adjustments || []).filter((a) => a.kind === 'rebalance' && a.spentAt).at(-1) || null;
+}
+export function shiftPreRebalance(st, e, sign) {
+  if (!e?.noBalance || !e.categoryId || e.kind === 'payback' || e.status !== 'done') return 0;
+  const m = monthForDate(st, e.date);
+  const r = lastRebalance(m);
+  if (!r || e.date > r.date) return 0;
+  const v = sign * e.amount;
+  m.alloc[e.categoryId] = (Number(m.alloc[e.categoryId]) || 0) + v;
+  r.spentAt[e.categoryId] = (Number(r.spentAt[e.categoryId]) || 0) + v;
+  if (m.rebalance?.spentAt) m.rebalance.spentAt[e.categoryId] = (Number(m.rebalance.spentAt[e.categoryId]) || 0) + v;
+  return v;
+}
 // 예산에 잡히는 금액 (페이백은 빼기)
 export const budgetAmount = (e) => (e.kind === 'payback' ? -e.amount : e.amount);
 
@@ -80,7 +95,7 @@ export function balances(s) {
   const b = {};
   for (const a of s.accounts) b[a.id] = Number(a.opening) || 0;
   for (const e of s.entries) {
-    if (e.status !== 'done') continue;
+    if (e.status !== 'done' || e.noBalance) continue; // 잔고에 이미 반영된 지출은 잔고를 건드리지 않음
     if (e.kind === 'payback') {
       if (!e.toPts && e.toId) b[e.toId] = (b[e.toId] || 0) + e.amount;
       continue;
@@ -236,7 +251,7 @@ export function cardPeriod(card, payYm) {
   return { start, end };
 }
 export const cardUsage = (s, cardId, p) =>
-  sum(s.entries.filter((e) => e.payId === cardId && e.kind !== 'payback' && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount - (Number(e.pts) || 0));
+  sum(s.entries.filter((e) => e.payId === cardId && e.kind !== 'payback' && !e.noBalance && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount - (Number(e.pts) || 0));
 export function cardNow(card, t = today()) {
   for (let k = 0; k < 4; k++) {
     const payYm = ym(addMonths(t.slice(0, 8) + '01', k));
