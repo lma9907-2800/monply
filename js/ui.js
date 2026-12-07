@@ -181,10 +181,24 @@ export function notice(msg, { undo, duration } = {}) {
     el.classList.remove('in');
     setTimeout(() => el.remove(), 250);
   };
+  // 위로 밀면 닫기
+  let y0 = null;
+  el.addEventListener('pointerdown', (e) => { if (e.target.closest('.notice-undo')) return; y0 = e.clientY; el.style.transition = 'none'; });
+  el.addEventListener('pointermove', (e) => { if (y0 === null) return; const dy = Math.min(0, e.clientY - y0); el.style.transform = `translateY(${dy}px)`; });
+  const end = (e) => {
+    if (y0 === null) return;
+    const dy = e.clientY - y0;
+    y0 = null;
+    el.style.transition = '';
+    el.style.transform = '';
+    if (dy < -20) hide();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
   document.body.append(el);
   noticeEl = el;
   requestAnimationFrame(() => el.classList.add('in'));
-  noticeTimer = setTimeout(hide, duration || (undo ? 7000 : 4500));
+  noticeTimer = setTimeout(hide, duration || (undo ? 5000 : 3000));
 }
 
 // ---------- 키패드 (앱 안 숫자판, 선택한 칸에 입력) ----------
@@ -249,7 +263,12 @@ export const Keypad = {
 // 금액 칸: 누르면 키패드가 이 칸에 입력함
 export function amountField({ value = 0, onChange, big = false, placeholder = '0', pinned = false, replaceOnType = false, onDone, suffix = '원' }) {
   const text = h('span.amt-num');
-  const el = h('button.amt' + (big ? '.big' : ''), { type: 'button' }, text, h('span.amt-suffix', suffix), h('span.caret'));
+  // 금액 전체 지우기 (✕)
+  const clear = h('span.amt-clear', {
+    role: 'button', 'aria-label': '지우기',
+    onclick: (e) => { e.stopPropagation(); el.setValue(0, true); Keypad.open(el, { pinned }); },
+  }, '✕');
+  const el = h('button.amt' + (big ? '.big' : ''), { type: 'button' }, text, h('span.amt-suffix', suffix), h('span.caret'), clear);
   el._val = Number(value) || 0;
   el._replaceOnType = replaceOnType;
   el._onDone = onDone;

@@ -42,10 +42,10 @@ export function pickPay({ value, onPick, allowNone = false, title = '결제수�
   for (const a of C.payOptions(s)) {
     const left = () => dot(a.color || '#C9CFD6', 12);
     if (a.type !== 'pay') {
-      options.push({ value: a.id, label: a.name, sub: a.type === 'credit' ? '신용카드' : a.check ? '입출금 · 체크카드' : '입출금', left: left() });
+      options.push({ value: a.id, label: a.name, sub: C.accSub(a), left: left() });
       continue;
     }
-    options.push({ value: a.id, label: `${a.name} 머니`, sub: `페이 · 잔액 ${won(bal[a.id])}원`, left: left() });
+    options.push({ value: a.id, label: `${a.name} 머니`, sub: `${C.accSub(a)} · 잔액 ${won(bal[a.id])}원`, left: left() });
     if (!rich) continue;
     if (pts[a.id] > 0 || Number(a.pointsOpening) > 0) options.push({ value: 'pt|' + a.id, label: `${a.name} 포인트`, sub: `포인트 ${won(pts[a.id])}`, left: left() });
     for (const lid of a.links || []) {
@@ -131,7 +131,7 @@ export function pickAccount({ value, onPick, types = ['bank', 'saving'], title =
   return pickSheet({
     title, value, onPick,
     options: C.accs(s).filter((a) => types.includes(a.type)).map((a) => ({
-      value: a.id, label: a.name, sub: C.accTypeLabel[a.type], left: dot(a.color || '#C9CFD6', 12),
+      value: a.id, label: a.name, sub: C.accSub(a), left: dot(a.color || '#C9CFD6', 12),
     })),
   });
 }
@@ -150,7 +150,7 @@ export function completeSheet(entry, { onDone } = {}) {
       const diffEl = h('div.sub', { style: { minHeight: '20px', marginTop: '6px' } });
       const paintDiff = () => {
         const diff = d.amount - planned;
-        diffEl.textContent = diff === 0 ? `예정 ${won(planned)}원 그대로` : `예정 ${won(planned)}원보다 ${won(Math.abs(diff))}원 ${diff > 0 ? '더' : '덜'}`;
+        diffEl.textContent = diff === 0 ? `예정 ${won(planned)}원 그대로` : `예정보다 ${won(Math.abs(diff))}원 ${diff > 0 ? '더' : '덜'}`;
         diffEl.className = 'sub' + (diff > 0 ? ' over-text' : '');
       };
       paintDiff();

@@ -4,6 +4,7 @@ body {
   font-family: var(--font); color: var(--c-text); background: var(--c-bg);
   font-size: 16px; line-height: 1.45; letter-spacing: -0.2px;
   -webkit-font-smoothing: antialiased; overscroll-behavior: none;
+  word-break: keep-all; overflow-wrap: break-word;
   -webkit-user-select: none; user-select: none;
 }
 input, textarea { -webkit-user-select: text; user-select: text; }
@@ -343,3 +344,14 @@ select.input { appearance: none; -webkit-appearance: none; }
 .wday .wn { font-size: 15px; font-weight: 700; }
 .wday .wv { font-size: 11px; font-weight: 600; min-height: 15px; }
 .wday .wp { font-size: 10.5px; color: var(--c-main); font-weight: 600; }
+
+/* 금액 칸 지우기 버튼 */
+.amt { padding-right: 48px; }
+.amt-clear { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; border-radius: 50%;
+  background: #C7CED6; color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; line-height: 1; }
+.amt.empty .amt-clear { display: none; }
+.amt.big .amt-clear { width: 28px; height: 28px; font-size: 14px; right: 0; }
+.amt.inline { padding-right: 8px; }
+.amt.inline .amt-clear { display: none; }
+
+.notice { touch-action: none; }

@@ -115,7 +115,7 @@ function pickInto(d, pg) {
     if (a.type === 'pay') {
       opts.push({ value: 'pt|' + a.id, label: `${a.name} 포인트`, left: dot(a.color || '#ccc', 12) });
       opts.push({ value: a.id, label: `${a.name} 머니`, left: dot(a.color || '#ccc', 12) });
-    } else opts.push({ value: a.id, label: a.name, sub: C.accTypeLabel[a.type], left: dot(a.color || '#ccc', 12) });
+    } else opts.push({ value: a.id, label: a.name, sub: C.accSub(a), left: dot(a.color || '#ccc', 12) });
   }
   pickSheet({ title: '어디로 들어왔나요?', options: opts, value: d.into, onPick: (v) => { d.into = v; pg.render(); } });
 }

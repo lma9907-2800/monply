@@ -8,7 +8,7 @@ import { syncAutos } from './settings.js';
 
 const STEP_NAMES = ['수입', '배분', '배분 확인', '통장 쪼개기', '예정 지출', '주간 배분'];
 
-export function openWizard({ key, after, onFinish } = {}) {
+export function openWizard({ key, after, onFinish, mode } = {}) {
   const s = store.state;
   let d, replan = false;
   if (key && s.months[key]) {
@@ -22,15 +22,36 @@ export function openWizard({ key, after, onFinish } = {}) {
   }
   d.plans = s.entries.filter((e) => e.status === 'planned' && !e.autoId && inRange(e.date, d.start, d.end)).map((e) => ({ ...e }));
   d.catBank ||= {};
-  const remain = () => C.monthTotal(d) - C.allocTotal(d);
+  // 잔고 기준 다시 짜기: 지금 통장 잔고로 남은 기간 예산을 다시 나눔 (d.alloc = 남은 기간 배분)
+  const bal = mode === 'balance' && replan;
+  const orig = bal ? s.months[key] : null;
+  const spentBy = bal ? Object.fromEntries(Object.entries(C.monthStats(s, orig).by).map(([k, v]) => [k, v.spent])) : {};
+  if (bal) {
+    d.restStart = today() < d.start ? d.start : today() > d.end ? d.end : today();
+    d.transfers = {};
+    d.funds = defaultFunds(s);
+    d.fill = 'rest';
+    d.alloc = restAlloc();
+    d.weekLimits = {};
+    delete d.wkBasis;
+  }
+  function restAlloc() {
+    const st0 = C.monthStats(store.state, orig);
+    const out = {};
+    for (const [id, v] of Object.entries(st0.by)) if (v.budget - v.spent > 0) out[id] = v.budget - v.spent;
+    return out;
+  }
+  const fundsTotal = () => sum(Object.values(d.funds || {}).filter((f) => f.on), (f) => (f.neg ? -f.amount : f.amount));
+  const wizTotal = () => (bal ? fundsTotal() : C.monthTotal(d));
+  const remain = () => wizTotal() - C.allocTotal(d);
   const ui = { step: 0, max: replan ? STEP_NAMES.length - 1 : 0, coin: 0, undo: [] };
 
   const page = pushPage({
-    title: `${monthLabel(d.key)} 예산 ${replan ? '다시 짜기' : '짜기'}`,
+    title: `${monthLabel(d.key)} 예산 ${bal ? '잔고로 다시 짜기' : replan ? '다시 짜기' : '짜기'}`,
     cls: 'up',
     back: '✕',
     render: (pg) => {
-      const body = [renderStep1, renderStep2, renderReview, renderStep3, renderStep4, renderStep5][ui.step](pg);
+      const body = [bal ? renderFunds : renderStep1, renderStep2, renderReview, renderStep3, renderStep4, renderStep5][ui.step](pg);
       const last = ui.step === STEP_NAMES.length - 1;
       const r = remain();
       const nextLabel = last ? (replan ? '다시 짠 예산 확정' : '예산 확정') : ui.step === 1 && r !== 0 ? `다음 · ${won(r)}원 ${r > 0 ? '남음' : '넘침'}` : '다음';
@@ -76,7 +97,8 @@ export function openWizard({ key, after, onFinish } = {}) {
       if (d.start > d.end) return notice('기간을 확인해 주세요'), false;
       const clash = C.monthList(store.state).find((m) => m.key !== d.key && !(d.end < m.start || d.start > m.end));
       if (clash) return notice(`${monthLabel(clash.key)} 기간과 겹쳐요`), false;
-      if (!C.monthTotal(d)) return notice('월급이나 이월금을 적어 주세요'), false;
+      if (!bal && !wizTotal()) return notice('월급이나 이월금을 적어 주세요'), false;
+      if (bal && wizTotal() <= 0) return notice('예산에 쓸 금액을 골라 주세요'), false;
     }
     if (i === 1) {
       const rr = remain();
@@ -86,17 +108,54 @@ export function openWizard({ key, after, onFinish } = {}) {
     return true;
   }
 
+  // ---------- 1'. 잔고 기준: 예산에 쓸 통장과 금액 고르기 ----------
+  function renderFunds(pg) {
+    const st = store.state;
+    const b = C.balances(st);
+    const totalEl = h('div.mid-num', won(wizTotal()) + '원');
+    const upd = () => (totalEl.textContent = won(wizTotal()) + '원');
+    const row = (id, f, label, sub) => h('div.block', { style: { margin: '0 0 10px', padding: '14px 16px' } },
+      h('button.check-row', { style: { width: '100%', padding: 0 }, onclick: () => { f.on = !f.on; pg.render(); } },
+        h('span.checkbox' + (f.on ? '.on' : ''), f.on ? '✓' : ''),
+        h('div', { style: { flex: 1, textAlign: 'left' } }, h('div', label), h('div.sub', sub))),
+      f.on ? h('div', { style: { marginTop: '10px' } },
+        h('div.sub', { style: { marginBottom: '6px' } }, f.neg ? '빼 둘 금액' : '예산에 쓸 금액'),
+        amountField({ value: f.amount, replaceOnType: true, onChange: (v) => { f.amount = v; upd(); } })) : null);
+    const groups = [['bank', '입출금'], ['pay', '페이'], ['saving', '저축·투자']];
+    return h('div.page-pad',
+      h('div.wiz-title', '남은 기간 쓸 돈'),
+      h('div.wiz-desc', '예산에 쓸 통장과 금액을 골라요.'),
+      groups.map(([type, title]) => {
+        const list = C.accs(st, type);
+        if (!list.length) return null;
+        return [h('div.field-label', { style: { margin: '14px 4px 8px' } }, title), list.map((a) => {
+          const f = d.funds[a.id];
+          const v = b[a.id] || 0;
+          const lim = Number(a.overdraftLimit) || 0;
+          const sub = lim
+            ? `마이너스 · 잔고 ${v < 0 ? '−' : ''}${won(Math.abs(v))} · 가능 ${won(v + lim)}`
+            : `${C.accSub(a)} · 잔고 ${won(v)}`;
+          return row(a.id, f, a.name, sub);
+        })];
+      }),
+      d.funds._card ? [h('div.field-label', { style: { margin: '14px 4px 8px' } }, '신용카드'),
+        row('_card', d.funds._card, '카드 결제할 돈 빼기', `카드값 ${won(d.funds._card.base)}원`)] : null,
+      h('div.block.t-sum', { style: { margin: '14px 0 8px' } },
+        h('div.sub', '남은 기간 쓸 돈'), totalEl,
+        h('div.sub', `${short(d.restStart)}~${short(d.end)} · ${diffDays(d.restStart, d.end) + 1}일`)));
+  }
+
   // ---------- 1. 수입 ----------
   function renderStep1(pg) {
     const st = store.state;
     const prev = C.monthList(st).filter((m) => m.end < d.start && m.confirmed).at(-1);
     const prevLeft = prev ? C.monthStats(st, prev).total.left : 0;
-    const totalEl = h('div.mid-num', won(C.monthTotal(d)) + '원');
-    const upd = () => (totalEl.textContent = won(C.monthTotal(d)) + '원');
+    const totalEl = h('div.mid-num', won(wizTotal()) + '원');
+    const upd = () => (totalEl.textContent = won(wizTotal()) + '원');
     const sal = C.salaryAcc(st);
     return h('div.page-pad',
       h('div.wiz-title', '이번 달 쓸 돈'),
-      h('div.wiz-desc', '월급과 남은 돈을 합쳐서 이번 달 예산을 만들어요.'),
+      h('div.wiz-desc', '월급과 이월금을 합쳐요.'),
       h('div.field', h('div.field-label', '예산 기간'),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
           dateButton(d.start, (v) => { d.start = v; d.key = C.keyOfPeriod(d); d.weekLimits = {}; pg.render(); }),
@@ -121,7 +180,7 @@ export function openWizard({ key, after, onFinish } = {}) {
   function renderStep2(pg) {
     const st = store.state;
     const r = remain();
-    const total = C.monthTotal(d);
+    const total = wizTotal();
     const autoSum = autoSumByCat(st, d);
     const coinAmt = amountField({ value: ui.coin, replaceOnType: true, placeholder: '넣을 금액', onChange: (v) => { ui.coin = v; coinLbl.textContent = v ? won(v) : '금액'; } });
     const coinLbl = h('span', ui.coin ? won(ui.coin) : '금액');
@@ -136,7 +195,21 @@ export function openWizard({ key, after, onFinish } = {}) {
     };
     ui.add = add;
 
+    const setFill = (v) => {
+      if (d.fill === v) return;
+      ui.undo.push(clone(d.alloc));
+      d.fill = v;
+      d.alloc = v === 'rest' ? restAlloc() : {};
+      pg.render();
+    };
     return [
+      bal ? h('div', { style: { padding: '4px 20px 8px' } },
+        h('div.seg',
+          h('button' + (d.fill === 'rest' ? '.on' : ''), { onclick: () => setFill('rest') }, '남은 예산 그대로 채우기'),
+          h('button' + (d.fill === 'new' ? '.on' : ''), { onclick: () => setFill('new') }, '처음부터 새로 배분')),
+        h('div.sub', { style: { marginTop: '6px' } }, d.fill === 'rest' ? '카테고리마다 예산 − 쓴 돈을 채워 뒀어요. 합계가 맞게 고쳐요.' : '빈 상태에서 남은 기간 예산을 새로 나눠요.'),
+        r !== 0 && C.allocTotal(d) > 0 ? h('button.text-btn', { style: { fontSize: '14px', marginTop: '4px' }, onclick: () => fitToFunds(pg) },
+          r < 0 ? `쓸 돈에 맞게 비율로 줄이기 (${won(-r)}원)` : `쓸 돈에 맞게 비율로 늘리기 (${won(r)}원)`) : null) : null,
       h('div.alloc-head',
         h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: '12px' } },
           h('div', { style: { flex: 1 } },
@@ -148,7 +221,7 @@ export function openWizard({ key, after, onFinish } = {}) {
           h('div', { style: { width: (d.alloc[c.id] / Math.max(total, C.allocTotal(d))) * 100 + '%', background: c.color } }))),
         h('div', { style: { marginTop: '12px' } }, coinAmt),
         h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '8px', marginTop: '6px' } },
-          h('div.sub', { style: { flex: 1 } }, '금액을 적고 동전을 카테고리로 끌어 놓아요. 카테고리를 누르면 직접 고칠 수 있어요.'),
+          h('div.sub', { style: { flex: 1 } }, '동전을 카테고리로 끌어 놓거나, 카테고리를 눌러 고쳐요.'),
           h('button.text-btn', { style: { fontSize: '13px', whiteSpace: 'nowrap' }, onclick: () => weeklySheet(pg) }, '주간 관리 고르기'))),
       h('div', { style: { padding: '0 16px' } },
         C.groups(st).map((g) => {
@@ -165,12 +238,27 @@ export function openWizard({ key, after, onFinish } = {}) {
                 h('div.grow',
                   h('div', { style: { display: 'flex', justifyContent: 'space-between' } },
                     h('span', c.name, c.weekly ? h('span.tag', '주간') : null), h('span', { style: { fontWeight: 600 } }, v ? won(v) : '')),
-                  autoSum[c.id] ? h('div.sub', `자동이체 ${won(autoSum[c.id])}원${v < autoSum[c.id] ? ' · 모자라요' : ''}`) : null,
+                  bal ? (spentBy[c.id] ? h('div.sub', `쓴 돈 ${won(spentBy[c.id])}원`) : null)
+                    : autoSum[c.id] ? h('div.sub', `자동이체 ${won(autoSum[c.id])}원${v < autoSum[c.id] ? ' · 모자라요' : ''}`) : null,
                   bar(total ? v / total : 0, { color: c.color, height: 5 })));
             }),
           ];
         })),
     ];
+  }
+
+  // 배분 합계를 쓸 돈에 맞게 비율로 조정 (천 원 단위, 나머지는 가장 큰 카테고리에)
+  function fitToFunds(pg) {
+    const T = wizTotal(), A = C.allocTotal(d);
+    if (!A) return;
+    ui.undo.push(clone(d.alloc));
+    const ids = Object.keys(d.alloc).filter((id) => d.alloc[id] > 0);
+    let used = 0;
+    for (const id of ids) { d.alloc[id] = Math.max(0, Math.floor((d.alloc[id] * T) / A / 1000) * 1000); used += d.alloc[id]; }
+    const big = ids.sort((x, y) => d.alloc[y] - d.alloc[x])[0];
+    if (big) d.alloc[big] += T - used;
+    pg.render();
+    notice('쓸 돈에 맞게 나눴어요', { undo: () => { d.alloc = ui.undo.pop() || d.alloc; pg.render(); } });
   }
 
   function startCoinDrag(e, coin, pg) {
@@ -260,17 +348,17 @@ export function openWizard({ key, after, onFinish } = {}) {
   // ---------- 2-1. 배분 확인 (카테고리별 통계) ----------
   function renderReview(pg) {
     const st = store.state;
-    const total = C.monthTotal(d);
-    const prev = C.monthList(st).filter((m) => m.key !== d.key && m.end < d.start && m.confirmed).at(-1);
+    const total = wizTotal();
+    const prev = bal ? null : C.monthList(st).filter((m) => m.key !== d.key && m.end < d.start && m.confirmed).at(-1);
     const wsum = C.weeklyBudget(st, d);
     const weeks = weeksOf(d.start, d.end);
     const pct = (v) => (total ? Math.round((v / total) * 1000) / 10 : 0);
     return h('div.page-pad',
       h('div.wiz-title', '배분 확인'),
-      h('div.wiz-desc', '카테고리별로 이렇게 나눴어요. 고칠 게 있으면 [이전]으로 돌아가요.'),
+      h('div.wiz-desc', '이렇게 나눴어요.'),
       h('div.block', { style: { margin: '0 0 12px' } },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-          h('span.sub', '이번 달 예산'), h('span.mid-num', won(total) + '원')),
+          h('span.sub', bal ? '남은 기간 쓸 돈' : '이번 달 예산'), h('span.mid-num', won(total) + '원')),
         h('div.stack-bar', C.cats(st).filter((c) => d.alloc[c.id] > 0).map((c) =>
           h('div', { style: { width: (d.alloc[c.id] / Math.max(total, C.allocTotal(d))) * 100 + '%', background: c.color } }))),
         h('div', { style: { marginTop: '12px' } }, C.groups(st).map((g) => {
@@ -354,12 +442,12 @@ export function openWizard({ key, after, onFinish } = {}) {
     pickSheet({
       title: `${C.cat(st, catId)?.name} 예산을 둘 통장`,
       value: cur,
-      options: C.accs(st).filter((a) => a.type !== 'credit').map((a) => ({ value: a.id, label: C.payLabel(st, a.id), sub: C.accTypeLabel[a.type] + (a.isSalary ? ' · 월급 통장' : ''), left: dot(a.color || '#ccc', 12) })),
+      options: C.accs(st).filter((a) => a.type !== 'credit').map((a) => ({ value: a.id, label: C.payLabel(st, a.id), sub: C.accSub(a) + (a.isSalary ? ' · 월급 통장' : ''), left: dot(a.color || '#ccc', 12) })),
       onPick: (v) => {
         const def = C.bankOfCat(st, C.cat(st, catId));
         if (v === def) delete d.catBank[catId]; else d.catBank[catId] = v;
         pg.render();
-        notice('이번 달만 바꿨어요. 계속 쓰려면 카테고리 설정에서 기본 결제수단을 바꿔요');
+        notice('이번 달만 바꿨어요');
       },
     });
   }
@@ -372,7 +460,7 @@ export function openWizard({ key, after, onFinish } = {}) {
         const st = store.state;
         const here = (c) => (d.catBank[c.id] || C.bankOfCat(st, c)) === accId;
         return [
-          h('div.sub', { style: { marginBottom: '12px' } }, '고른 카테고리 예산은 이 통장으로 보내요. 빼면 원래 통장(기본 결제수단 기준)으로 돌아가요. 자동이체 금액은 그 자동이체가 나가는 통장을 따라가요.'),
+          h('div.sub', { style: { marginBottom: '12px' } }, '고른 카테고리 예산을 이 통장으로 보내요.'),
           C.groups(st).map((g) => {
             const list = C.catsOf(st, g.id);
             if (!list.length) return null;
@@ -425,7 +513,7 @@ export function openWizard({ key, after, onFinish } = {}) {
     });
     return h('div.page-pad',
       h('div.wiz-title', '통장 쪼개기'),
-      h('div.wiz-desc', `통장마다 들어갈 카테고리 예산이에요. ${sal?.name || '월급 통장'}에서 모자란 만큼 보내요. 카테고리를 누르면 이번 달만 다른 통장으로 옮길 수 있어요.`),
+      h('div.wiz-desc', `${sal?.name || '월급 통장'}에서 각 통장으로 이체할 금액이에요. (필요한 예산 − 현재 잔고)`),
       h('div.block', { style: { margin: '0 0 12px' } },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
           dot(sal?.color || '#ccc', 12), h('b', { style: { flex: 1 } }, sal?.name || '월급 통장', h('span.tag', '월급')), h('b', won(salNow) + '원')),
@@ -458,7 +546,7 @@ export function openWizard({ key, after, onFinish } = {}) {
           h('div.seg',
             h('button' + (d.cardMode[card.id] !== 'defer' ? '.on' : ''), { onclick: () => { d.cardMode[card.id] = 'deduct'; pg.render(); } }, '이번 달 예산에서 차감'),
             h('button' + (d.cardMode[card.id] === 'defer' ? '.on' : ''), { onclick: () => { d.cardMode[card.id] = 'defer'; pg.render(); } }, '다음 달로 넘김')),
-          d.cardMode[card.id] === 'defer' ? h('div.sub', { style: { marginTop: '8px' } }, '이번 달 카드 사용분은 예산에서 빼지 않고 모았다가 다음 달 고정비로 넣어요.') : null)),
+          d.cardMode[card.id] === 'defer' ? h('div.sub', { style: { marginTop: '8px' } }, '이번 달 카드값은 다음 달 예산에 넣어요.') : null)),
       ] : null,
     );
   }
@@ -471,7 +559,7 @@ export function openWizard({ key, after, onFinish } = {}) {
     const plans = [...d.plans].sort((x, y) => (x.date < y.date ? -1 : 1));
     return h('div.page-pad',
       h('div.wiz-title', '예정 지출'),
-      h('div.wiz-desc', '이번 달 나갈 게 정해진 돈이에요. 자동이체는 알아서 들어가요.'),
+      h('div.wiz-desc', '미리 알고 있는 지출이에요.'),
       h('div.field-label', '자동이체'),
       h('div.block', { style: { margin: '0 0 16px', padding: '6px 16px' } },
         autos.length ? autos.map(({ date, a }) => h('div.row',
@@ -523,11 +611,31 @@ export function openWizard({ key, after, onFinish } = {}) {
   function renderStep5(pg) {
     const st = store.state;
     const wcats = C.weeklyCats(st);
-    const total = C.weeklyBudget(st, d);
     const weeks = weeksOf(d.start, d.end);
+    const wsetIds = new Set(wcats.map((c) => c.id));
+    // 잔고 기준이면: 지난 주는 쓴 돈으로 고정, 남은 날에만 새로 나눔
+    const spentW = {};
+    if (bal) for (const w of weeks) spentW[w.start] = sum(st.entries.filter((e) => e.status === 'done' && wsetIds.has(e.categoryId) && inRange(e.date, w.start, w.end) && !C.isDeferred(st, orig, e.payId)), (e) => C.budgetAmount(e));
+    const restW = C.weeklyBudget(st, d);
+    const total = bal ? restW + sum(Object.values(spentW)) : restW;
+    const defaults = () => {
+      if (!bal) return C.defaultWeekLimits(d, total);
+      const days = diffDays(d.restStart, d.end) + 1;
+      const out = {};
+      let used = 0;
+      const live = weeks.filter((w) => w.end >= d.restStart);
+      for (const w of weeks) {
+        if (w.end < d.restStart) { out[w.start] = spentW[w.start]; continue; }
+        const n = diffDays(w.start > d.restStart ? w.start : d.restStart, w.end) + 1;
+        const share = w === live.at(-1) ? restW - used : Math.round((restW * n) / days / 1000) * 1000;
+        used += share;
+        out[w.start] = spentW[w.start] + share;
+      }
+      return out;
+    };
     if (!Object.keys(d.weekLimits).length || d.wkBasis !== total || Object.keys(d.weekLimits).some((k) => !weeks.find((w) => w.start === k))) {
       if (d.wkBasis !== undefined && d.wkBasis !== total && Object.keys(d.weekLimits).length) notice('주간 예산이 바뀌어서 날짜 비율로 다시 나눴어요');
-      d.weekLimits = C.defaultWeekLimits(d, total);
+      d.weekLimits = defaults();
       d.wkBasis = total;
     }
     const assigned = sum(Object.values(d.weekLimits));
@@ -542,8 +650,8 @@ export function openWizard({ key, after, onFinish } = {}) {
     return h('div.page-pad',
       h('div.wiz-title', '주간 배분'),
       h('div.wiz-desc', wcats.length
-        ? `주간 관리 카테고리 예산 ${won(total)}원을 주마다 나눠요. 날짜 수만큼 나눠 뒀어요.`
-        : '주간 관리 카테고리가 없어요. 아래에서 골라 주세요.'),
+        ? (bal ? `${won(restW)}원을 ${short(d.restStart)}부터 나눠요.` : `${won(total)}원을 날짜 수만큼 나눴어요.`)
+        : '주간 관리 카테고리를 골라 주세요.'),
       h('div.block', { style: { margin: '0 0 12px', padding: '12px 16px' } },
         wcats.map((c) => h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 0', fontSize: '15px' } },
           dot(c.color, 8), h('span', { style: { flex: 1 } }, c.name), h('span', won(d.alloc[c.id] || 0)))),
@@ -551,7 +659,7 @@ export function openWizard({ key, after, onFinish } = {}) {
       wcats.length ? [
         h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '6px' } },
           h('span' + (gap ? '.over-text' : '.ok-text'), { style: { flex: 1, fontWeight: 600 } }, gap === 0 ? '딱 맞게 나눴어요' : gap > 0 ? `${won(gap)}원 덜 나눴어요` : `${won(-gap)}원 더 나눴어요`),
-          h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.weekLimits = C.defaultWeekLimits(d, total); pg.render(); } }, '날짜 비율로 다시')),
+          h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.weekLimits = defaults(); pg.render(); } }, '날짜 비율로 다시')),
         weeks.map((w, i) => {
           const cells = [];
           const lead = (dow(w.start) + 6) % 7;
@@ -564,6 +672,10 @@ export function openWizard({ key, after, onFinish } = {}) {
           const plannedW = sum(d.plans.filter((p) => inRange(p.date, w.start, w.end) && C.cat(st, p.categoryId)?.weekly), (p) => p.amount);
           const amt = amountField({ value: d.weekLimits[w.start] || 0, replaceOnType: true, onChange: (v) => (d.weekLimits[w.start] = v), onDone: () => pg.render() });
           amt.classList.add('inline');
+          const locked = bal && w.end < d.restStart;
+          if (locked) return h('div.week-box', { style: { opacity: 0.6 } },
+            h('div.wk-top', h('div.grow', `${i + 1}주`, h('span.sub', { style: { fontWeight: 400, marginLeft: '6px' } }, `${short(w.start)}~${short(w.end)} · 지난 주`)),
+              h('span', `쓴 돈 ${won(d.weekLimits[w.start] || 0)}원`)));
           return h('div.week-box',
             h('div.wk-top',
               h('div.grow', `${i + 1}주`, h('span.sub', { style: { fontWeight: 400, marginLeft: '6px' } }, `${short(w.start)}~${short(w.end)} · ${w.days}일`)),
@@ -589,25 +701,47 @@ export function openWizard({ key, after, onFinish } = {}) {
 
   function finish() {
     Keypad.close();
-    const { plans, ...m } = d;
+    const { plans, funds, restStart, fill, ...m } = d;
+    if (bal) {
+      // 남은 기간 배분 + 이미 쓴 돈 = 이 달 카테고리 예산
+      var restSnap = clone(m.alloc);
+      const fin = {};
+      for (const id of new Set([...Object.keys(m.alloc), ...Object.keys(spentBy)])) {
+        const v = (Number(spentBy[id]) || 0) + (Number(m.alloc[id]) || 0);
+        if (v) fin[id] = v;
+      }
+      m.alloc = fin;
+      m.extra = sum(Object.values(fin)) - (Number(m.salary) || 0) - (Number(m.carry) || 0);
+      const before = C.monthStats(store.state, orig).total;
+      const prevWeeks = Object.fromEntries(C.weekInfo(store.state, orig).map((w) => [w.start, w.limit]));
+      m.rebalance = { date: today(), from: restStart, funds, expected: before.budget - before.spent, total: fundsTotal(), prevWeeks, rest: restSnap, spentAt: clone(spentBy) };
+    }
+    const newSplits = bal ? m.transfers : null;
     store.commit((st) => {
       const old = st.months[m.key];
       if (old && old.confirmed) {
-        m.adjustments = [...(old.adjustments || []), { id: uid(), date: today(), kind: 'replan', before: old.alloc, after: m.alloc }];
-        m.initial = old.initial;
+        m.adjustments = [...(old.adjustments || []), { id: uid(), date: today(), kind: bal ? 'rebalance' : 'replan', before: old.alloc, after: m.alloc, ...(bal ? { expected: m.rebalance.expected, total: m.rebalance.total, from: m.rebalance.from, prevWeeks: m.rebalance.prevWeeks, rest: m.rebalance.rest, spentAt: m.rebalance.spentAt } : {}) }];
+        m.initial = old.initial || { alloc: clone(old.alloc), weekLimits: clone(old.weekLimits || {}), total: C.monthTotal(old), date: old.start };
+        if (bal) m.transfers = old.transfers;
       }
       m.confirmed = true;
       m.initial ||= { alloc: clone(m.alloc), weekLimits: clone(m.weekLimits), total: C.monthTotal(m), date: today() };
       st.months[m.key] = m;
       // 월급 입금
       const sal = C.salaryAcc(st);
-      if (m.salaryReceived && sal) {
+      if (!bal && m.salaryReceived && sal) {
         const inc = st.ledger.find((l) => l.kind === 'income' && l.monthKey === m.key);
         if (inc) inc.amount = Number(m.salary) || 0;
         else st.ledger.push({ id: uid(), kind: 'income', date: today(), toId: sal.id, amount: Number(m.salary) || 0, monthKey: m.key, memo: '월급' });
       }
+      // 잔고 기준: 새로 보낸 이체만 더하기
+      if (bal) {
+        for (const [accId, t] of Object.entries(newSplits || {})) {
+          if (t.done && t.amount) st.ledger.push({ id: uid(), kind: 'transfer', date: today(), fromId: sal?.id, toId: accId, amount: t.amount, monthKey: m.key, memo: '통장 쪼개기 (다시 짜기)' });
+        }
+      }
       // 통장 쪼개기 이체
-      for (const [accId, t] of Object.entries(m.transfers || {})) {
+      for (const [accId, t] of Object.entries(bal ? {} : m.transfers || {})) {
         const exist = st.ledger.find((l) => l.kind === 'transfer' && l.monthKey === m.key && l.toId === accId && l.split);
         if (t.done && t.amount) {
           if (exist) exist.amount = t.amount;
@@ -620,11 +754,28 @@ export function openWizard({ key, after, onFinish } = {}) {
       syncAutos(st, st.months[m.key]);
     });
     page.close();
-    notice(`${monthLabel(m.key)} 예산을 ${replan ? '다시 ' : ''}확정했어요`);
+    notice(`${monthLabel(m.key)} 예산을 ${bal ? '잔고로 다시 ' : replan ? '다시 ' : ''}확정했어요`);
     onFinish?.();
   }
 
   return page;
+}
+
+// 잔고 기준 다시 짜기의 기본 선택: 입출금·페이는 켜고, 저축·투자·마이너스 통장은 꺼 둠
+function defaultFunds(s) {
+  const b = C.balances(s);
+  const out = {};
+  for (const a of C.accs(s)) {
+    if (a.type === 'credit') continue;
+    const v = b[a.id] || 0;
+    const lim = Number(a.overdraftLimit) || 0;
+    if (lim) out[a.id] = { on: false, amount: Math.max(0, v + lim) };
+    else if (a.type === 'saving') out[a.id] = { on: false, amount: Math.max(0, v) };
+    else out[a.id] = { on: v > 0, amount: Math.max(0, v) };
+  }
+  const card = sum(C.accs(s, 'credit'), (a) => b[a.id] || 0);
+  if (card > 0) out._card = { on: true, amount: card, base: card, neg: true };
+  return out;
 }
 
 // 새 달 기본값: 지난달 값 + 자동이체 금액

@@ -136,7 +136,7 @@ function limitSheet(key, idx) {
           h('div.chips',
             chip('남은 주에서 골고루', d.from === 'spread', () => { d.from = 'spread'; sh.render(); }),
             others.map((x) => chip(`${weeks.indexOf(x) + 1}주 (${wonMan(x.limit)})`, d.from === x.start, () => { d.from = x.start; sh.render(); })))) :
-          h('div.sub', { style: { marginBottom: '12px' } }, '바꿀 수 있는 다른 주가 없어요. 월 예산은 [월간]에서 카테고리끼리 옮겨요.'),
+          h('div.sub', { style: { marginBottom: '12px' } }, '바꿀 수 있는 다른 주가 없어요.'),
         h('div.bottom-cta', h('button.btn.wide', {
           disabled: !others.length,
           onclick: () => {
@@ -173,7 +173,7 @@ export function weekSummary(s, m, w, idx, { limitBtn = false, label = '남은 �
         label ? h('div.sub', label) : null,
         h('div.big-num.u' + (w.left < 0 ? '.over-text' : ''), won(w.left) + '원')),
       limitBtn ? h('button.btn.gray.small', { onclick: () => limitSheet(m.key, idx) }, '예산 바꾸기') : null),
-    daysLeft && w.left > 0 ? h('div.sub', { style: { marginBottom: '8px' } }, `남은 ${daysLeft}일 동안 하루 ${won(Math.floor(w.left / daysLeft / 100) * 100)}원씩 쓸 수 있어요`) : null,
+    daysLeft && w.left > 0 ? h('div.sub', { style: { marginBottom: '8px' } }, `하루 ${won(Math.floor(w.left / daysLeft / 100) * 100)}원씩 (${daysLeft}일 남음)`) : null,
     bar2(w.spent, w.planned, w.limit, 10),
     h('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } },
       [['이번 주 예산', w.limit], ['쓴 돈', w.spent], ['예정', w.planned]].map(([l, v], k) =>

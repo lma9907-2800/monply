@@ -59,7 +59,7 @@ export function renderAccounts() {
     sec('credit', '신용카드'),
     sec('pay', '페이'),
     sec('saving', '저축·투자'),
-    h('div.sub', { style: { padding: '8px 24px 24px' } }, '은행 한 곳에 통장이 여러 개면 각각 추가해요. 체크카드는 입출금 통장 안에서 켜요. 토스페이·네이버페이·카카오페이는 페이에 추가해요.'),
+    h('div.sub', { style: { padding: '8px 24px 24px' } }, '체크카드는 입출금 통장 안에서 켜요.'),
   ];
 }
 
@@ -84,13 +84,14 @@ export function editAccount(id, type = 'bank') {
       const pay = C.acc(store.state, d.payAccountId);
       const preview = () => {
         const p = C.cardPeriod(d, today().slice(0, 7));
-        return `이번 달 ${d.payDay}일 결제분: ${short(p.start)} ~ ${short(p.end)} 사용`;
+        return `${d.payDay}일 결제분: ${short(p.start)}~${short(p.end)} 사용`;
       };
       return [
         h('div.field', h('div.field-label', '이름'), h('input.input', { value: d.name, placeholder: isCard ? '예: 삼성카드' : isPay ? '예: 네이버페이' : '예: 카카오 생활비', oninput: (e) => (d.name = e.target.value), onfocus: () => Keypad.close() })),
         isPay ? null : h('div.field', h('div.field-label', isCard ? '카드사' : '은행'), h('input.input', { value: d.bank, placeholder: isCard ? '삼성' : '카카오뱅크', oninput: (e) => (d.bank = e.target.value), onfocus: () => Keypad.close() })),
         !isCard && !isPay ? h('div.field', h('div.field-label', '메모'), h('input.input', { value: d.memo || '', placeholder: '예: 고정비 나가는 통장', oninput: (e) => (d.memo = e.target.value), onfocus: () => Keypad.close() })) : null,
-        h('div.field', h('div.field-label', isCard ? '아직 안 낸 금액' : isPay ? '지금 머니 잔액' : '지금 잔고'),
+        isCard ? cardOpeningFields(d, sh) : null,
+        isCard ? null : h('div.field', h('div.field-label', isPay ? '지금 머니 잔액' : '지금 잔고'),
           d.type === 'bank' && d.overdraft ? h('div.seg', { style: { marginBottom: '8px' } },
             h('button' + (!d.nowNeg ? '.on' : ''), { onclick: () => { d.nowNeg = false; sh.render(); } }, '+ 잔고 있음'),
             h('button' + (d.nowNeg ? '.on' : ''), { onclick: () => { d.nowNeg = true; sh.render(); } }, '− 마이너스 사용 중')) : null,
@@ -107,7 +108,7 @@ export function editAccount(id, type = 'bank') {
           h('div.field', h('div.field-label', '페이에 연결한 카드·계좌'),
             h('div.chips', C.accs(store.state).filter((x) => x.type === 'credit' || x.type === 'bank').map((x) =>
               chip(x.name, d.links.includes(x.id), () => { d.links = d.links.includes(x.id) ? d.links.filter((y) => y !== x.id) : [...d.links, x.id]; sh.render(); }))),
-            h('div.sub', { style: { marginTop: '6px' } }, '고르면 결제수단에 "네이버페이 · 삼성카드"처럼 나와요. 카드 실적·잔고는 그 카드·계좌에 반영돼요.')),
+            h('div.sub', { style: { marginTop: '6px' } }, '결제수단에 "네이버페이 · 삼성카드"로 나와요.')),
         ] : null,
         d.type === 'bank' ? [
           h('div.row', h('div.grow', h('div', '체크카드 연결'), h('div.sub', '지출 기록 때 결제수단으로 골라요')), toggle(d.check, (v) => (d.check = v))),
@@ -115,7 +116,7 @@ export function editAccount(id, type = 'bank') {
           h('div.row', h('div.grow', h('div', '마이너스 통장'), h('div.sub', '잔고가 0 아래로 내려가도 돼요')), toggle(d.overdraft, (v) => { d.overdraft = v; if (!v) d.nowNeg = false; sh.render(); })),
           d.overdraft ? h('div.field', h('div.field-label', '마이너스 한도'),
             amountField({ value: d.overdraftLimit, replaceOnType: true, onChange: (v) => (d.overdraftLimit = v) }),
-            h('div.sub', { style: { marginTop: '6px' } }, '매달 나가는 이자는 자동이체에 "매달 금액이 달라요"로 등록해 두세요.')) : null,
+            h('div.sub', { style: { marginTop: '6px' } }, '이자는 자동이체(금액 달라요)로 등록해요.')) : null,
         ] : null,
         isCard ? [
           h('div.field', h('div.field-label', '결제 통장'),
@@ -157,8 +158,20 @@ export function editAccount(id, type = 'bank') {
                 let a = st.accounts.find((x) => x.id === d.id);
                 if (!a) { a = { ...rest, opening: 0 }; st.accounts.push(a); }
                 else Object.assign(a, rest);
-                const computed = C.balances(st)[a.id];
-                a.opening = (Number(a.opening) || 0) + (now - computed);
+                if (a.type === 'credit') {
+                  // 지난달 사용분 + 이번 달 사용분(카테고리를 고르면 지출로 기록)
+                  const cur = Number(d.openCur) || 0;
+                  const asEntry = !!(d.curCat && cur);
+                  if (asEntry) st.entries.push({ id: uid(), date: today(), amount: cur, categoryId: d.curCat, payId: a.id, memo: '카드 사용분 (앱 쓰기 전)', status: 'done' });
+                  a.openPrev = Number(d.openPrev) || 0;
+                  a.openCur = asEntry ? 0 : cur;
+                  a.prevPayYm = d.prevPayYm; a.curPayYm = d.curPayYm;
+                  delete a.curCat;
+                  a.opening = a.openPrev + a.openCur;
+                } else {
+                  const computed = C.balances(st)[a.id];
+                  a.opening = (Number(a.opening) || 0) + (now - computed);
+                }
                 if (a.type === 'pay') a.pointsOpening = (Number(a.pointsOpening) || 0) + (nowPts - (C.pointBalances(st)[a.id] || 0));
                 if (a.isSalary) st.accounts.forEach((x) => { if (x.id !== a.id) x.isSalary = false; });
               });
@@ -300,7 +313,7 @@ export function renderAutos() {
           h('div', { style: { textAlign: 'right' } }, a.variable ? h('div.sub', '약') : null, won(C.autoEstimate(s, a))));
       }) : h('div.empty-box', '등록한 자동이체가 없어요'),
       h('button.list-row', { style: { color: 'var(--c-main)', fontWeight: 600 }, onclick: () => editAuto(null) }, '+ 자동이체 추가')),
-    h('div.sub', { style: { padding: '8px 24px' } }, '주말·공휴일이면 다음 평일에 나가는 걸로 잡아요. 그날 홈에서 "나갔나요?"로 확인해요.'),
+    h('div.sub', { style: { padding: '8px 24px' } }, '주말·공휴일이면 다음 평일로 잡아요.'),
   ];
 }
 
@@ -447,14 +460,14 @@ export function renderBackup() {
     h('div.section-label', '백업'),
     h('div.block',
       h('div', last ? `마지막 백업 ${last.slice(0, 10)}` : '아직 백업한 적이 없어요'),
-      h('div.sub', { style: { margin: '6px 0 14px' } }, '백업을 누르면 공유 화면이 떠요. "파일에 저장" → iCloud Drive → "가계부 백업" 폴더에 저장하세요. 앱을 지우면 기록도 지워지니 2주에 한 번은 해 주세요.'),
+      h('div.sub', { style: { margin: '6px 0 14px' } }, '공유 → 파일에 저장 → iCloud Drive에 저장해요. 2주에 한 번 해 주세요.'),
       h('div.btn-row',
         h('button.btn', { onclick: () => exportBackup().then((ok) => ok && notice('백업 파일을 만들었어요')) }, '백업하기'),
         h('button.btn.gray', { onclick: () => fileInput.click() }, '복원하기')),
       fileInput),
     h('div.section-label', '기타'),
     h('div.block',
-      h('div.sub', `공휴일은 ${HOLIDAY_LAST_YEAR}년까지 들어 있어요. 해가 바뀌면 앱 업데이트가 필요해요.`),
+      h('div.sub', `공휴일은 ${HOLIDAY_LAST_YEAR}년까지 들어 있어요.`),
       h('button.text-btn.gray', {
         style: { marginTop: '12px', color: 'var(--c-over-text)' },
         onclick: async () => {
@@ -464,5 +477,42 @@ export function renderBackup() {
           location.reload();
         },
       }, '모든 기록 지우기')),
+  ];
+}
+
+// 신용카드: 앱에 기록 안 된 사용 금액을 지난달 / 이번 달로 나눠 적기
+function payYmsFrom(d) {
+  const t = today();
+  const list = [];
+  for (let k = -1; k < 4; k++) {
+    const y = Number(t.slice(0, 4)), mo = Number(t.slice(5, 7)) + k;
+    const yy = y + Math.floor((mo - 1) / 12), mm = ((((mo - 1) % 12) + 12) % 12) + 1;
+    list.push(`${yy}-${String(mm).padStart(2, '0')}`);
+  }
+  const next = list.find((ym) => C.cardDue(d, ym) >= t);
+  return [next, list[list.indexOf(next) + 1]];
+}
+function cardOpeningFields(d, sh) {
+  if (!d.prevPayYm) [d.prevPayYm, d.curPayYm] = payYmsFrom(d);
+  if (d.openPrev === undefined) d.openPrev = Number(d.opening) || 0;
+  if (d.openCur === undefined) d.openCur = 0;
+  const lbl = (ym) => {
+    const p = C.cardPeriod(d, ym), due = C.cardDue(d, ym);
+    return { m: Number(p.start.slice(5, 7)), p, due: `${Number(due.slice(5, 7))}월 ${Number(due.slice(8))}일` };
+  };
+  const a = lbl(d.prevPayYm), b = lbl(d.curPayYm);
+  const c = C.cat(store.state, d.curCat);
+  return [
+    h('div.field', h('div.field-label', `지난달 사용 금액 (${a.m}월)`),
+      amountField({ value: d.openPrev, replaceOnType: true, onChange: (v) => (d.openPrev = v) }),
+      h('div.sub', { style: { marginTop: '6px' } }, `${short(a.p.start)}~${short(a.p.end)} 사용분 · ${a.due} 결제`)),
+    h('div.field', h('div.field-label', `이번 달 사용 금액 (${b.m}월, 아직 기록 안 한 것)`),
+      amountField({ value: d.openCur, replaceOnType: true, onChange: (v) => (d.openCur = v), onDone: () => sh.render() }),
+      h('div.sub', { style: { marginTop: '6px' } }, `${short(b.p.start)}~오늘 중 안 적은 금액 · ${b.due} 결제`),
+      d.openCur ? h('div', { style: { marginTop: '10px' } },
+        h('div.sub', { style: { marginBottom: '6px' } }, '카테고리를 고르면 예산에도 반영돼요.'),
+        h('div.chips',
+          chip('고르지 않음', !d.curCat, () => { d.curCat = null; sh.render(); }),
+          C.cats(store.state).map((x) => chip([dot(x.color), x.name], d.curCat === x.id, () => { d.curCat = x.id; sh.render(); })))) : null),
   ];
 }

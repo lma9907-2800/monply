@@ -76,7 +76,9 @@ function menu(s, m) {
     title: `${monthLabel(m.key)} 예산`,
     render: (sh) => h('div.pick-list',
       h('button.pick-row', { onclick: () => { sh.close(); openWizard({ key: m.key }); } },
-        h('div.pick-text', h('div', '예산 다시 짜기'), h('div.sub', '지금 값이 채워진 채로 5단계를 다시 열어요'))),
+        h('div.pick-text', h('div', '예산 다시 짜기 · 처음 계획 고치기'), h('div.sub', '월급·이월금부터, 지금 값이 채워진 채로 다시 열어요'))),
+      m.confirmed ? h('button.pick-row', { onclick: () => { sh.close(); openWizard({ key: m.key, mode: 'balance' }); } },
+        h('div.pick-text', h('div', '잔고로 남은 기간 다시 짜기'), h('div.sub', '지금 통장 잔고에서 쓸 금액을 골라, 남은 날 예산만 다시 나눠요'))) : null,
       h('button.pick-row', { onclick: () => { sh.close(); notice('추가 편성은 다음 업데이트에서 열려요'); } },
         h('div.pick-text', h('div', '추가 편성'), h('div.sub', '돈이 들어왔거나 통장끼리 옮길 때 (준비 중)'))),
       h('button.pick-row', { onclick: () => { sh.close(); openWizard(next ? { key: next.key } : { after: m }); } },
@@ -155,6 +157,6 @@ async function confirmMove(key, fromId, toId, amount) {
       else st2.months[key].todos.push({ id: uid(), date: today(), fromId: fa, toId: ta, amount });
     });
   }
-  notice(`${fc.name} → ${tc.name} ${won(amount)}원 옮겼어요${fa !== ta && !already ? ' · 이체는 홈에서 확인해요' : ''}`, { undo: () => store.undo() });
+  notice(`${won(amount)}원 옮겼어요`, { undo: () => store.undo() });
 }
 

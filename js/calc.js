@@ -20,6 +20,8 @@ export const payLabel = (s, id) => {
   return a.name + (a.type === 'pay' ? ' 머니' : '') + (a.deleted ? ' (삭제됨)' : '');
 };
 export const accTypeLabel = { bank: '입출금', credit: '신용카드', pay: '페이', saving: '저축·투자' };
+// 고르기 목록의 보조 줄: 입출금 · 케이뱅크 · 체크카드
+export const accSub = (a) => [accTypeLabel[a.type], a.bank, a.type === 'bank' && a.check ? '체크카드' : null, Number(a.overdraftLimit) > 0 ? '마이너스' : null].filter(Boolean).join(' · ');
 
 // ---------- 페이 결제수단 값 ----------
 // 'id'          : 통장·카드, 또는 페이 머니
@@ -291,7 +293,10 @@ export function confirmItems(s, t = today()) {
       if (snooze[key] && snooze[key] > t) continue;
       const p = cardPeriod(card, payYm);
       let amount = cardUsage(s, card.id, p);
-      if (card.since && p.start < card.since && k === 0) amount += Number(card.opening) || 0;
+      if (card.prevPayYm) {
+        if (payYm === card.prevPayYm) amount += Number(card.openPrev) || 0;
+        if (payYm === card.curPayYm) amount += Number(card.openCur) || 0;
+      } else if (card.since && p.end < card.since) amount += Number(card.opening) || 0;
       out.push({ type: 'card', key, card, payYm, period: p, amount, date: due, late: diffDays(due, t) > 3 });
     }
   }

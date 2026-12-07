@@ -6,10 +6,10 @@ import { renderAccounts, renderCategories, renderAutos } from './settings.js';
 import { openWizard } from './wizard.js';
 
 const STEPS = [
-  { title: '통장·카드 등록', desc: '돈이 들어오고 나가는 통장과 카드를 모두 추가해요. 지금 잔고도 같이 적어요.', render: renderAccounts },
-  { title: '카테고리', desc: '자주 쓰는 걸로 미리 넣어 뒀어요. 고치거나 지우고, ≡ 를 끌어 순서를 바꿔요.', render: renderCategories },
-  { title: '자동이체', desc: '매달 정해진 날 나가는 돈을 적어요. 관리비·통신비·적금 같은 것들이요.', render: renderAutos },
-  { title: '이번 달 예산 짜기', desc: '이제 월급으로 이번 달 계획을 세워요. 5단계 마지막에 주간 배분까지 해요.' },
+  { title: '통장·카드 등록', desc: '쓰는 통장과 카드를 모두 추가해요.', render: renderAccounts },
+  { title: '카테고리', desc: '미리 넣어 뒀어요. 눌러서 고치고, ≡로 순서를 바꿔요.', render: renderCategories },
+  { title: '자동이체', desc: '관리비·통신비·적금처럼 매달 나가는 돈이에요.', render: renderAutos },
+  { title: '이번 달 예산 짜기', desc: '월급으로 이번 달 예산을 짜요.' },
 ];
 
 export function startOnboarding(app) {
@@ -52,7 +52,7 @@ export function startOnboarding(app) {
             h('img', { src: 'icons/logo.svg', alt: '' }),
             h('h1', 'monply.'),
             h('p', '돈에도 계획이 필요하니까.'),
-            h('p', { style: { marginTop: '28px', fontSize: '15px' } }, '통장과 카테고리를 등록하고, 이번 달 예산을 같이 짜 볼게요. 5분쯤 걸려요.')),
+            h('p', { style: { marginTop: '28px', fontSize: '15px' } }, '통장과 카테고리를 등록하고 예산을 짜요. 5분쯤 걸려요.')),
           h('div.bottom-cta',
             h('button.btn.wide', { onclick: () => setStep(0) }, '시작하기'),
             h('button.text-btn.gray', { style: { display: 'block', margin: '10px auto 0' }, onclick: () => fileInput.click() }, '백업 파일로 불러오기'),

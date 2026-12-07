@@ -12,7 +12,10 @@ const signed = (n) => (n < 0 ? '−' : '') + won(Math.abs(n)) + '원';
 export function render(s) {
   const b = C.balances(s);
   const pt = C.pointBalances(s);
-  const banks = C.accs(s).filter((a) => a.type === 'bank' || a.type === 'saving');
+  const isOd = (a) => a.type === 'bank' && Number(a.overdraftLimit) > 0;
+  const banks = C.accs(s).filter((a) => (a.type === 'bank' || a.type === 'saving') && !isOd(a));
+  const ods = C.accs(s).filter(isOd);
+  const odTotal = sum(ods, (a) => b[a.id]);
   const pays = C.accs(s, 'pay');
   const cards = C.accs(s, 'credit');
   const total = sum(banks, (a) => b[a.id]);
@@ -38,9 +41,12 @@ export function render(s) {
     h('div.top', h('h1', '잔고')),
     h('div.block.t-sum',
       h('div.sub', '통장에 있는 돈'), h('div.big-num.u' + (total < 0 ? '.over-text' : ''), signed(total)),
+      ods.length ? h('div.sub', '마이너스 통장 ', h('span' + (odTotal < 0 ? '.over-text' : ''), signed(odTotal)),
+        ` · 쓸 수 있는 돈 ${won(sum(ods, (a) => b[a.id] + Number(a.overdraftLimit)))}원`) : null,
       pays.length ? h('div.sub', `페이 머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`) : null,
       cards.length ? h('div.sub', `카드 결제할 돈 ${won(cardTotal)}원`) : null),
     banks.length ? h('div.block.flat', banks.map(bankRow)) : h('div.block', h('div.empty-box', '설정에서 통장을 추가해 주세요')),
+    ods.length ? [h('div.section-label', '마이너스 통장'), h('div.block.flat', ods.map(bankRow))] : null,
     pays.length ? [
       h('div.section-label', '페이'),
       h('div.block.flat', pays.map((a) => h('div.list-row',
@@ -55,7 +61,7 @@ export function render(s) {
         dot(a.color || '#C9CFD6', 12),
         h('div.grow', h('div', a.name), h('div.sub', a.payDay ? `매달 ${a.payDay}일 결제` : '')),
         h('div', { style: { fontWeight: 600 } }, won(b[a.id]) + '원'))))] : null,
-    h('div.sub', { style: { padding: '8px 24px' } }, '기록한 지출·이체로 계산한 금액이에요. 실제와 다르면 통장을 눌러 지금 잔고를 고쳐 주세요.'),
+    h('div.sub', { style: { padding: '8px 24px' } }, '기록으로 계산한 금액이에요. 다르면 통장을 눌러 고쳐요.'),
   ];
 }
 
