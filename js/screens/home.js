@@ -9,10 +9,10 @@ import { openEntry } from './entry.js';
 import { openSettings } from './settings.js';
 import { openWizard } from './wizard.js';
 import { showBudget } from './budget.js';
-import { weekSummary, daysCard, plansCard, showWeekHistory } from './weekly.js';
+import { weekSummary, daysCard, plansCard, showWeekHistory, catWeekRows } from './weekly.js';
 
 let showAllConfirm = false;
-const homeUi = { monthOpen: false, catOpen: false };
+const homeUi = { monthOpen: false, catOpen: false, wcatOpen: true };
 
 export function render(s, app) {
   const t = today();
@@ -120,6 +120,11 @@ export function render(s, app) {
     h('button.btn.wide', { style: { marginTop: '14px' }, onclick: () => openEntry() }, '지출 기록')));
 
   if (wk && wset.size) {
+    out.push(h('div.block',
+      h('button.row', { style: { width: '100%', padding: '0 0 4px' }, onclick: () => { homeUi.wcatOpen = !homeUi.wcatOpen; app.render(); } },
+        h('div.grow', { style: { textAlign: 'left', fontWeight: 700, fontSize: '17px' } }, '카테고리별 이번 주'),
+        h('span', { style: { width: '20px', display: 'inline-grid', color: 'var(--c-text3)', transform: homeUi.wcatOpen ? 'rotate(180deg)' : '' }, html: ICON.down })),
+      homeUi.wcatOpen ? catWeekRows(s, m, wk, app) : null));
     out.push(daysCard(s, wk, wset, { extra: h('button.more', { onclick: () => showWeekHistory(app, wk) }, '쓴 내역 보기 ›') }));
     out.push(plansCard(s, wk, wset, { title: '이번 주 예정' }));
   }

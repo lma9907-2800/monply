@@ -6,6 +6,7 @@ import * as C from '../calc.js';
 import { completeSheet, entrySheet } from './sheets.js';
 import { openEntry } from './entry.js';
 import { handleWeek } from './home.js';
+import { adjustSheet } from './budget.js';
 import { ui as historyUi } from './history.js';
 
 const wui = { key: null, idx: null };
@@ -61,19 +62,19 @@ export function renderWeekly(s, m, app) {
     const sp = sum(es.filter((e) => e.status === 'done'), (e) => C.budgetAmount(e));
     const pl = sum(es.filter((e) => e.status === 'planned'), (e) => e.amount);
     const x = ms.by[c.id] || { budget: 0, spent: 0, planned: 0, left: 0 };
-    return h('div.row',
+    return h('button.row', { style: { width: '100%', textAlign: 'left' }, onclick: () => catMenu(c, m, w, app) },
       catBadge(c),
       h('div.grow',
         h('div', c.name),
         h('div.sub', `이번 주 ${won(sp)}`, pl ? h('span', { style: { color: 'var(--c-main)' } }, ` · 예정 ${won(pl)}`) : null)),
       h('div', { style: { textAlign: 'right' } },
-        h('div.sub', '이 달 남은 예산'),
-        h('div' + (x.left < 0 ? '.over-text' : ''), { style: { fontWeight: 700 } }, won(x.left))));
+        h('div.sub', x.left < 0 ? '이 달 넘침' : '이 달 남은 예산'),
+        h('div' + (x.left < 0 ? '.over-text' : ''), { style: { fontWeight: 700 } }, (x.left < 0 ? '+' : '') + won(Math.abs(x.left)))));
   };
   const others = C.cats(s).filter((c) => !c.weekly && ((ms.by[c.id]?.budget || 0) || entriesIn.some((e) => e.categoryId === c.id)));
   out.push(h('div.block',
-    h('div.block-title', '주간 관리 카테고리'),
-    wcats.map(catRow),
+    h('div.block-title', '카테고리별 이번 주', h('span.sub', { style: { marginLeft: 'auto', fontWeight: 400 } }, '눌러서 옮기기·기록')),
+    catWeekRows(s, m, w, app),
     others.length ? [h('div.block-title', { style: { marginTop: '18px' } }, '다른 카테고리'), others.map(catRow)] : null));
 
   // 이번 주 쓴 내역
@@ -220,9 +221,34 @@ export function plansCard(s, w, wset, { title = '예정' } = {}) {
 }
 
 // 내역 탭에서 이 주 내역 보기
-export function showWeekHistory(app, w) {
+export function showWeekHistory(app, w, catId = null) {
   historyUi.range = { start: w.start, end: w.end, label: `${short(w.start)}~${short(w.end)} 주간` };
   historyUi.tab = 'done';
-  historyUi.cat = null;
+  historyUi.cat = catId;
   app.go('history');
+}
+
+// ---------- 카테고리별 이번 주 (홈·주간 화면 공통) ----------
+export function catWeekRows(s, m, w, app) {
+  return C.weekCatShares(s, m, w).map((x) => h('button.row', { style: { width: '100%', textAlign: 'left' }, onclick: () => catMenu(x.cat, m, w, app) },
+    catBadge(x.cat),
+    h('div.grow',
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
+        h('span', x.cat.name),
+        h('span', h('span.sub', x.left < 0 ? '넘침 ' : '남음 '), h('b' + (x.left < 0 ? '.over-text' : ''), (x.left < 0 ? '+' : '') + wonMan(Math.abs(x.left))), h('span.sub', ` / ${wonMan(x.share)}`))),
+      h('div', { style: { marginTop: '6px' } }, bar2(x.spent, x.planned, x.share, 6)),
+      x.planned ? h('div.sub', { style: { marginTop: '3px', color: 'var(--c-main)' } }, `예정 ${won(x.planned)}`) : null)));
+}
+
+export function catMenu(c, m, w, app) {
+  openSheet({
+    title: c.name,
+    render: (sh) => h('div.pick-list',
+      h('button.pick-row', { onclick: () => { sh.close(); adjustSheet(c.id, m.key); } },
+        h('div.pick-text', h('div', '예산 옮기기'), h('div.sub', '다른 카테고리와 예산을 주고받아요'))),
+      h('button.pick-row', { onclick: () => { sh.close(); openEntry({ cat: c.id }); } },
+        h('div.pick-text', h('div', '이 카테고리로 지출 기록'))),
+      h('button.pick-row', { onclick: () => { sh.close(); showWeekHistory(app, w, c.id); } },
+        h('div.pick-text', h('div', '이번 주 내역 보기')))),
+  });
 }

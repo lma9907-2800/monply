@@ -100,7 +100,6 @@ export function adjustSheet(catId, key) {
       const others = C.cats(s).filter((c) => c.id !== catId)
         .sort((a, b) => st.by[b.id].left - st.by[a.id].left);
       const need = x.left < 0 ? -x.left : 0;
-      if (!d.amount && need && d.mode === 'in') d.amount = need;
       return [
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '6px', textAlign: 'center', background: 'var(--c-panel)', borderRadius: '16px', padding: '12px 4px', marginBottom: '20px' } },
           [['예산', x.budget], ['쓴 돈', x.spent], ['예정', x.planned], ['남은 예산', x.left]].map(([l, v], i) =>
@@ -114,7 +113,7 @@ export function adjustSheet(catId, key) {
           d.otherId === c.id, () => { d.otherId = c.id; sh.render(); }))),
         h('div.field-label', '얼마나 옮길까요?'),
         amountField({ value: d.amount, replaceOnType: true, onChange: (v) => (d.amount = v) }),
-        need && d.mode === 'in' ? h('div.sub', { style: { marginTop: '6px' } }, `모자란 금액 ${won(need)}원`) : null,
+        need ? h('div.sub', { style: { marginTop: '6px' } }, `${won(need)}원 넘쳤어요. 계획이 바뀐 게 아니면 그대로 둬도 돼요.`) : null,
         h('div.bottom-cta', h('button.btn.wide', {
           onclick: async () => {
             if (!d.otherId) return notice(d.mode === 'in' ? '어디서 가져올지 골라 주세요' : '어디로 보낼지 골라 주세요');
@@ -149,9 +148,40 @@ async function confirmMove(key, fromId, toId, amount) {
       h('div.sub', `${C.payLabel(s, fa)} → ${C.payLabel(s, ta)} ${won(amount)}원`),
       h('button.check-row', { style: { padding: '10px 0 0' }, onclick: (e) => { already = !already; e.currentTarget.querySelector('.checkbox').classList.toggle('on', already); e.currentTarget.querySelector('.checkbox').textContent = already ? '✓' : ''; } },
         h('span.checkbox'), h('span', { style: { color: 'var(--c-text)' } }, '이미 이체했어요'))) : null);
+  // 주간 관리 카테고리와 아닌 카테고리 사이면 주간 예산도 바뀜
+  const wMove = !!fc.weekly !== !!tc.weekly;
+  let wMode = 'now';
+  if (wMove) {
+    const segEl = h('div.seg', { style: { marginTop: '12px' } });
+    const paint = () => segEl.replaceChildren(
+      h('button' + (wMode === 'now' ? '.on' : ''), { onclick: () => { wMode = 'now'; paint(); } }, '이번 주에 반영'),
+      h('button' + (wMode === 'spread' ? '.on' : ''), { onclick: () => { wMode = 'spread'; paint(); } }, '남은 주에 골고루'));
+    paint();
+    body.append(h('div', { style: { marginTop: '12px', color: 'var(--c-text)', fontWeight: 600 } }, `주간 예산 ${tc.weekly ? '+' : '−'}${won(amount)}`), segEl);
+  }
+  let memo = '';
+  body.append(h('input.input', { style: { marginTop: '12px', height: '44px', fontSize: '15px' }, placeholder: '옮기는 이유 (선택) · 예: 약속이 늘어서', oninput: (e) => (memo = e.target.value) }));
   const ok = await confirmDialog({ title: `${won(amount)}원 옮길까요?`, body, ok: '옮기기' });
   if (!ok) return;
-  moveBudget(key, fromId, toId, amount, { silent: true });
+  const limBefore = Object.fromEntries(C.weekInfo(store.state, m).map((w) => [w.start, w.limit]));
+  moveBudget(key, fromId, toId, amount, { silent: true, memo });
+  if (wMove) {
+    store.commit((st) => {
+      const mm = st.months[key];
+      const delta = tc.weekly ? amount : -amount;
+      const weeks = C.weekInfo(st, mm);
+      const t = today() < mm.start ? mm.start : today();
+      const live = weeks.filter((w) => w.end >= t);
+      const cur = weeks.find((w) => t >= w.start && t <= w.end) || live[0];
+      const lim = { ...limBefore };
+      if (wMode === 'now' || live.length <= 1) { if (cur) lim[cur.start] += delta; }
+      else {
+        const each = Math.trunc(delta / live.length / 10) * 10;
+        live.forEach((w, i) => (lim[w.start] += i === live.length - 1 ? delta - each * (live.length - 1) : each));
+      }
+      mm.weekLimits = lim;
+    });
+  }
   if (fa && ta && fa !== ta) {
     store.commit((st2) => {
       if (already) st2.ledger.push({ id: uid(), kind: 'transfer', date: today(), fromId: fa, toId: ta, amount, memo: '예산 옮기기' });

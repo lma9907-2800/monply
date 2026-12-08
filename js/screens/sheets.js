@@ -214,12 +214,12 @@ export function askDiff(entry, diff) {
   });
 }
 
-export function moveBudget(key, fromId, toId, amount, { silent = false } = {}) {
+export function moveBudget(key, fromId, toId, amount, { silent = false, memo = '' } = {}) {
   store.commit((st) => {
     const m = st.months[key];
     m.alloc[fromId] = (Number(m.alloc[fromId]) || 0) - amount;
     m.alloc[toId] = (Number(m.alloc[toId]) || 0) + amount;
-    m.adjustments.push({ id: uid(), date: today(), fromId, toId, amount });
+    m.adjustments.push({ id: uid(), date: today(), fromId, toId, amount, memo: memo || undefined });
   }, { undo: true });
   if (!silent) notice(`${won(amount)}원 옮겼어요`, { undo: () => store.undo() });
 }

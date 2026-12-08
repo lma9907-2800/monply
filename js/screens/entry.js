@@ -14,8 +14,9 @@ const chipCats = (s) => {
   });
 };
 
-export function openEntry({ date, mode = 'spend' } = {}) {
-  const d = { mode, date: date || today(), amount: 0, cats: [], split: {}, pay: null, payTouched: false, mix: 0, memo: '', into: null, noBal: null, split2: false, pay2: null, pay2Amt: 0 };
+export function openEntry({ date, mode = 'spend', cat } = {}) {
+  const d = { mode, date: date || today(), amount: 0, cats: cat ? [cat] : [], split: {}, pay: null, payTouched: false, mix: 0, memo: '', into: null, noBal: null, split2: false, pay2: null, pay2Amt: 0 };
+  if (cat) d.pay = C.cat(store.state, cat)?.defaultPayId || null;
   let amountEl;
 
   const page = pushPage({

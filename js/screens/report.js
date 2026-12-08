@@ -101,23 +101,85 @@ export function render(s, app) {
     },
     (c) => { const x = after(c.id); return x.budget || x.spent; }));
 
-  // 5. 주간: 다시 짜기 전 주는 쓴 돈만
-  if (C.weeklyCats(s).length) {
-    const weeks = C.weekInfo(s, m);
+  // 5. 예비비 쓴 곳 (예상 못 한 일에만 쓰는지 보기)
+  const reserve = C.cats(s).filter((c) => c.name.includes('예비비'));
+  const resUsed = s.entries.filter((e) => e.status === 'done' && reserve.some((c) => c.id === e.categoryId) && e.date >= m.start && e.date <= m.end)
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (reserve.length) {
+    const rb = sum(reserve, (c) => st.by[c.id]?.budget || 0);
     out.push(h('div.block',
-      h('div.block-title', '주간'),
-      weeks.map((w, i) => {
-        const before = split && w.end < reb.from;
-        const future = w.start > today();
-        return h('div', { style: { padding: '8px 0', opacity: future ? 0.5 : 1 } },
-          h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: before ? 0 : '6px' } },
-            h('b', `${i + 1}주`), h('span.sub', `${short(w.start)}~${short(w.end)}`),
-            before ? h('span.tag', '다시 짜기 전') : null,
-            h('span', { style: { flex: 1 } }),
-            h('span' + (!before && w.spent > w.limit ? '.over-text' : ''), { style: { fontWeight: 600 } }, wonMan(w.spent)),
-            before ? null : h('span.sub', ` / ${wonMan(w.limit)}`)),
-          before ? null : bar2(w.spent, 0, w.limit, 8));
-      })));
+      h('div.block-title', '예비비 쓴 곳', h('span.sub', { style: { marginLeft: 'auto', fontWeight: 400 } }, `${won(sum(resUsed, C.budgetAmount))} / ${won(rb)}`)),
+      resUsed.length ? resUsed.map((e) => h('div.row', h('span.sub', { style: { width: '40px' } }, short(e.date)),
+        h('div.grow.ellipsis', e.memo || '메모 없음'), h('b', won(C.budgetAmount(e)))))
+        : h('div.sub', '이번 달은 예비비를 안 썼어요'),
+      resUsed.length >= 3 ? h('div.sub', { style: { marginTop: '6px' } }, '자주 쓰는 항목은 다음 달에 카테고리로 만들어 보세요') : null));
+  }
+
+  // 6. 연속으로 넘친 카테고리 (처음 계획 기준)
+  const months = C.monthList(s).filter((x) => x.start <= m.start && x.confirmed).reverse();
+  const streaks = C.cats(s).map((c) => {
+    let n = 0;
+    for (const mm of months) {
+      const plan = Number((mm.initial?.alloc || mm.alloc)[c.id]) || 0;
+      const sp = C.monthStats(s, mm).by[c.id]?.spent || 0;
+      if (sp > plan && sp > 0) n++; else break;
+    }
+    return { c, n };
+  }).filter((x) => x.n >= 2);
+  if (streaks.length) {
+    out.push(h('div.block',
+      h('div.block-title', '계속 넘치는 카테고리'),
+      streaks.map(({ c, n }) => h('div.row', dot(c.color), h('div.grow', c.name), h('b.over-text', `${n}달 연속`))),
+      h('div.sub', { style: { marginTop: '6px' } }, '다음 달 예산을 조금 올리고 다른 곳을 줄여 보세요')));
+  }
+
+  // 7. 주간: 요약 · 주×카테고리 표 · 카테고리별 주 평균
+  const wcats = C.weeklyCats(s);
+  if (wcats.length) {
+    const weeks = C.weekInfo(s, m);
+    const t = today();
+    const started = weeks.filter((w) => w.start <= t);
+    const ended = weeks.filter((w) => w.end < t && !(split && w.end < reb.from));
+    const kept = ended.filter((w) => w.spent <= w.limit).length;
+    const overSum = sum(ended, (w) => Math.max(0, w.spent - w.limit));
+    const shares = weeks.map((w) => C.weekCatShares(s, m, w));
+    const cell = (v, over, before) => h('td', { style: { fontSize: '13px', padding: '10px 2px', color: over ? 'var(--c-over-text)' : before ? 'var(--c-text3)' : null, fontWeight: over ? 700 : 400 } }, v ? wonMan(v).replace('만', '') : '·');
+    out.push(h('div.block', { style: { padding: '16px 14px 12px' } },
+      h('div.block-title', { style: { paddingLeft: '4px' } }, '주간'),
+      ended.length ? h('div', { style: { padding: '0 4px 10px' } },
+        h('b', `${ended.length}주 중 ${kept}주 지켰어요`),
+        overSum ? h('span.sub', ` · 넘친 금액 ${won(overSum)}`) : null) : h('div.sub', { style: { padding: '0 4px 10px' } }, '아직 끝난 주가 없어요'),
+      h('table.table',
+        h('thead', h('tr', h('th', ''), weeks.map((w, i) => h('th', { style: { textAlign: 'right', padding: '8px 2px' } }, `${i + 1}주${split && w.end < reb.from ? '*' : ''}`)))),
+        h('tbody',
+          wcats.map((c, ci) => h('tr',
+            h('td.name', { style: { fontSize: '13px' } }, dot(c.color), c.name),
+            weeks.map((w, wi) => {
+              const x = shares[wi][ci];
+              const before = split && w.end < reb.from;
+              return cell(x.spent, !before && w.start <= t && x.spent > x.share, before);
+            }))),
+          h('tr.total',
+            h('td', { style: { fontSize: '13px' } }, '합계 / 예산'),
+            weeks.map((w) => {
+              const before = split && w.end < reb.from;
+              return h('td', { style: { fontSize: '12px', padding: '12px 2px', color: !before && w.spent > w.limit ? 'var(--c-over-text)' : null } },
+                `${wonMan(w.spent).replace('만', '')}${before ? '' : '/' + wonMan(w.limit).replace('만', '')}`);
+            })))),
+      h('div.sub', { style: { textAlign: 'right', marginTop: '4px' } }, `만 원 단위 · 빨간 글씨는 그 주 몫보다 더 씀${split ? ' · *다시 짜기 전' : ''}`),
+      started.length ? [
+        h('div.block-title', { style: { margin: '18px 0 6px', paddingLeft: '4px' } }, '카테고리별 주 평균', h('span.sub', { style: { marginLeft: 'auto', fontWeight: 400 } }, ended.length ? `끝난 ${ended.length}주 기준` : '이번 주 기준')),
+        wcats.map((c, ci) => {
+          const base = ended.length ? ended : started;
+          const sp = sum(base, (w) => shares[weeks.indexOf(w)][ci].spent) / base.length;
+          const sh = sum(base, (w) => shares[weeks.indexOf(w)][ci].share) / base.length;
+          const ratio = sh ? sp / sh : 0;
+          const verdict = ratio > 1.05 ? ['조금 넘쳐요', '.over-text'] : ratio < 0.85 ? ['여유 있어요', '.ok-text'] : ['딱 맞아요', ''];
+          return h('div.row', { style: { padding: '8px 4px' } }, dot(c.color),
+            h('div.grow', c.name, h('div.sub', `쓴 돈 ${won(Math.round(sp / 100) * 100)} · 몫 ${won(Math.round(sh / 100) * 100)}`)),
+            h('span' + verdict[1], { style: { fontWeight: 600 } }, verdict[0]));
+        }),
+      ] : null));
   }
   return out;
 }
@@ -147,6 +209,7 @@ function adjSheet(s, m) {
         title = `주간 예산 바꾸기 · ${short(a.week)} 주 ${a.amount > 0 ? '+' : '−'}${won(Math.abs(a.amount))}`;
       } else {
         title = `${name(a.fromId)} → ${name(a.toId)} ${won(a.amount)}`;
+        if (a.memo) body = h('div.sub', `이유: ${a.memo}`);
       }
       return h('div', { style: { padding: '12px 0' } },
         h('div.sub', short(a.date)), h('div', { style: { fontWeight: 600, margin: '2px 0 4px' } }, title), body);

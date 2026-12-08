@@ -252,6 +252,23 @@ export function weekInfo(s, m) {
   });
 }
 
+// 이번 주 예산을 주간 관리 카테고리의 월 예산 비율로 나눈 몫 (안내용, 한도는 주 전체 하나)
+export function weekCatShares(s, m, w) {
+  const wc = weeklyCats(s);
+  const total = sum(wc, (c) => Number(m.alloc?.[c.id]) || 0);
+  let used = 0;
+  return wc.map((c, i) => {
+    const share = i === wc.length - 1 ? w.limit - used : total ? Math.round((w.limit * (Number(m.alloc?.[c.id]) || 0)) / total / 100) * 100 : 0;
+    used += share;
+    let spent = 0, planned = 0;
+    for (const e of s.entries) {
+      if (e.categoryId !== c.id || !inRange(e.date, w.start, w.end) || isDeferred(s, m, e.payId)) continue;
+      if (e.status === 'done') spent += budgetAmount(e); else planned += budgetAmount(e);
+    }
+    return { cat: c, share, spent, planned, left: share - spent - planned };
+  });
+}
+
 // ---------- 신용카드 ----------
 // payYm(결제하는 달)의 사용 기간
 export function cardPeriod(card, payYm) {
