@@ -5,15 +5,16 @@ import { won, today, uid, sum, inRange } from '../util.js';
 import * as C from '../calc.js';
 import { pickAccount, dateNav, selectRow } from './sheets.js';
 
-export function extraSheet(key) {
+export function extraSheet(key, { mode = 'acc', fromId = null } = {}) {
   const s0 = store.state;
+  const only = mode === 'move'; // 잔고 탭에서 열면 옮기기만
   const d = {
-    mode: 'acc', // 'new' 새로 들어온 돈 · 'acc' 내 통장에 있던 돈 · 'move' 통장끼리 옮기기
-    amount: 0, fromId: null, toId: null, date: today(),
+    mode, // 'new' 새로 들어온 돈 · 'acc' 내 통장에 있던 돈 · 'move' 통장끼리 옮기기
+    amount: 0, fromId, toId: null, date: today(),
     cats: {}, order: [], week: 'now',
   };
   return openSheet({
-    title: '추가 편성',
+    title: only ? '통장끼리 옮기기' : '추가 편성',
     tall: true,
     render: (sh) => {
       const s = store.state;
@@ -25,22 +26,29 @@ export function extraSheet(key) {
           selectRow(dot(a?.color || '#ddd', 12), a ? C.payLabel(s, a.id) : optional ? '같은 통장 (이체 없음)' : '고르기',
             () => pickAccount({ value: d[field], types: accs(types), title: label, onPick: (v) => { d[field] = v; sh.render(); } })));
       };
+      const fromBal = d.fromId ? C.balances(s)[d.fromId] || 0 : 0;
+      const signed = (n) => (n < 0 ? '−' : '') + won(Math.abs(n));
       const catSum = sum(Object.values(d.cats));
       const left = d.amount - catSum;
       const weeklyIn = d.order.some((id) => C.cat(s, id)?.weekly && d.cats[id]);
 
       const body = [
-        h('div.seg', { style: { marginBottom: '16px' } },
+        only ? null : h('div.seg', { style: { marginBottom: '16px' } },
           [['acc', '통장 돈 예산에'], ['new', '새로 들어온 돈'], ['move', '통장끼리 옮기기']].map(([v, l]) =>
             h('button' + (d.mode === v ? '.on' : ''), { onclick: () => { d.mode = v; sh.render(); } }, l))),
         h('div.sub', { style: { marginBottom: '14px' } },
           d.mode === 'acc' ? '예산 밖 통장(경조사 통장 등)에 있던 돈을 이번 달 예산에 더해요.'
             : d.mode === 'new' ? '부수입·환급처럼 새로 들어온 돈을 예산에 더해요.'
               : '예산은 그대로, 통장 사이 돈만 옮겨요.'),
-        h('div.field', h('div.field-label', '금액'), amountField({ value: d.amount, replaceOnType: true, onChange: (v) => { d.amount = v; }, onDone: () => sh.render() })),
+        d.mode === 'acc' ? accRow('어느 통장에서', 'fromId', ['bank', 'saving', 'pay']) : null,
+        d.mode === 'move' ? accRow('보내는 통장', 'fromId', ['bank', 'saving', 'pay']) : null,
+        d.mode !== 'new' && d.fromId ? h('div.sub', { style: { margin: '-8px 0 16px 4px' } }, '지금 잔고 ', h('b', { style: { color: 'var(--c-text)' } }, signed(fromBal) + '원')) : null,
+        h('div.field', h('div.field-label', '금액'), amountField({ value: d.amount, replaceOnType: true, onChange: (v) => { d.amount = v; }, onDone: () => sh.render() }),
+          d.mode !== 'new' && d.fromId && fromBal > 0
+            ? h('div.chips', { style: { marginTop: '8px' } }, chip(`전액 ${won(fromBal)}원`, d.amount === fromBal, () => { d.amount = d.amount === fromBal ? 0 : fromBal; sh.render(); })) : null),
         d.mode === 'new' ? accRow('들어온 통장', 'toId', ['bank', 'saving', 'pay']) : null,
-        d.mode === 'acc' ? [accRow('어느 통장에서', 'fromId', ['bank', 'saving', 'pay']), accRow('옮길 통장 (선택)', 'toId', ['bank', 'saving', 'pay'], true)] : null,
-        d.mode === 'move' ? [accRow('보내는 통장', 'fromId', ['bank', 'saving', 'pay']), accRow('받는 통장', 'toId', ['bank', 'saving', 'pay'])] : null,
+        d.mode === 'acc' ? accRow('옮길 통장 (선택)', 'toId', ['bank', 'saving', 'pay'], true) : null,
+        d.mode === 'move' ? accRow('받는 통장', 'toId', ['bank', 'saving', 'pay']) : null,
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
       ];
 
@@ -107,7 +115,7 @@ export function extraSheet(key) {
         st.ledger.push({ id: uid(), kind: 'transfer', date: d.date, fromId: d.fromId, toId: d.toId, amount: d.amount, memo: d.mode === 'move' ? '통장끼리 옮기기' : '추가 편성' });
       }
       if (d.mode === 'move') {
-        m.adjustments.push({ id: uid(), date: d.date, kind: 'move', fromAcc: d.fromId, toAcc: d.toId, amount: d.amount });
+        if (m) m.adjustments.push({ id: uid(), date: d.date, kind: 'move', fromAcc: d.fromId, toAcc: d.toId, amount: d.amount });
         return;
       }
       // 예산 늘리기 (주간 예산은 바꾸기 전 값으로 먼저 고정)

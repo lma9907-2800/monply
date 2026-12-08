@@ -357,3 +357,11 @@ select.input { appearance: none; -webkit-appearance: none; }
 .notice { touch-action: none; }
 
 .dialog-body { white-space: pre-line; }
+
+/* 요약 카드: 제목 강조 · 아래 숫자는 가볍게 */
+.sum-label { font-size: 16px; font-weight: 700; color: var(--c-text); }
+.mini-stats { display: flex; margin-top: 12px; background: var(--c-panel); border-radius: 12px; padding: 8px 4px; }
+.mini-stats > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mini-stats > div + div { box-shadow: -1px 0 0 var(--c-line, #E5E8EB); }
+.mini-stats span { font-size: 12px; color: var(--c-text3); }
+.mini-stats b { font-size: 14px; font-weight: 600; color: var(--c-text2); }

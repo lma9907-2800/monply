@@ -1,7 +1,7 @@
 // 주간 예산: 예산은 월 단위로 짜고, 쓰는 건 주 단위로 관리
 import { store } from '../store.js';
 import { h, bar2, dot, catBadge, openSheet, amountField, notice, chip } from '../ui.js';
-import { won, wonMan, short, today, datesOf, dow, DOW, isOff, inRange, sum, diffDays, uid } from '../util.js';
+import { won, wonMan, short, today, datesOf, dow, DOW, isOff, inRange, sum, diffDays, uid, addDays } from '../util.js';
 import * as C from '../calc.js';
 import { completeSheet, entrySheet } from './sheets.js';
 import { openEntry } from './entry.js';
@@ -168,18 +168,27 @@ export function weekSummary(s, m, w, idx, { limitBtn = false, label = '남은 �
   const t = today();
   const isNow = inRange(t, w.start, w.end);
   const daysLeft = isNow ? diffDays(t, w.end) + 1 : w.start > t ? w.days : 0;
+  const perDay = (left, days) => Math.floor(left / days / 100) * 100;
+  // 어제와 비교: 어제 아침 기준 하루 금액
+  let delta = 0;
+  if (isNow && w.left > 0 && daysLeft < w.days) {
+    const wc = new Set(C.weeklyCats(s).map((c) => c.id));
+    const y = addDays(t, -1);
+    const back = sum(s.entries.filter((e) => e.status === 'done' && wc.has(e.categoryId) && (e.date === t || e.date === y)), (e) => C.budgetAmount(e));
+    delta = perDay(w.left, daysLeft) - perDay(w.left + back, daysLeft + 1);
+  }
   return [
     h('div', { style: { display: 'flex', alignItems: 'flex-start' } },
       h('div', { style: { flex: 1 } },
-        label ? h('div.sub', label) : null,
+        label ? h('div.sum-label', label) : null,
         h('div.big-num.u' + (w.left < 0 ? '.over-text' : ''), won(w.left) + '원')),
       limitBtn ? h('button.btn.gray.small', { onclick: () => limitSheet(m.key, idx) }, '예산 바꾸기') : null),
-    daysLeft && w.left > 0 ? h('div.sub', { style: { marginBottom: '8px' } }, `하루 ${won(Math.floor(w.left / daysLeft / 100) * 100)}원씩 (${daysLeft}일 남음)`) : null,
+    daysLeft && w.left > 0 ? h('div.sub', { style: { marginBottom: '10px' } }, `하루 ${won(perDay(w.left, daysLeft))}원씩 (${daysLeft}일 남음)`,
+      delta ? h('span', { style: { color: delta > 0 ? 'var(--c-main)' : 'var(--c-over)', fontWeight: 600 } }, ` · 어제보다 ${delta > 0 ? '+' : '−'}${won(Math.abs(delta))}`) : null) : null,
     bar2(w.spent, w.planned, w.limit, 10),
-    h('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } },
+    h('div.mini-stats',
       [['이번 주 예산', w.limit], ['쓴 돈', w.spent], ['예정', w.planned]].map(([l, v], k) =>
-        h('div', { style: { flex: 1, background: 'var(--c-panel)', borderRadius: '12px', padding: '8px 10px' } },
-          h('div.sub', k === 0 && !isNow ? '예산' : l), h('div', { style: { fontWeight: 700, color: k === 2 && v ? 'var(--c-main)' : null } }, won(v))))),
+        h('div', h('span', k === 0 && !isNow ? '예산' : l), h('b', { style: { color: k === 2 && v ? 'var(--c-main)' : null } }, won(v))))),
   ];
 }
 

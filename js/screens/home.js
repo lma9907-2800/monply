@@ -112,7 +112,7 @@ export function render(s, app) {
   out.push(h('div.block.t-sum',
     wk && wset.size ? [
       h('div', { style: { display: 'flex' } },
-        h('div.sub', { style: { flex: 1 } }, `이번 주 남은 예산 · ${short(wk.start)}~${short(wk.end)}`),
+        h('div', { style: { flex: 1 } }, h('span.sum-label', '이번 주 남은 예산'), h('span.sub', `  ${short(wk.start)}~${short(wk.end)}`)),
         h('button.text-btn', { style: { fontSize: '13px', padding: 0 }, onclick: () => showBudget(app, 'week') }, '주간 예산 ›')),
       weekSummary(s, m, wk, wkIdx, { label: null }),
     ] : h('div.sub', '주간 관리 카테고리를 정하면 이번 주 예산이 여기에 보여요'),

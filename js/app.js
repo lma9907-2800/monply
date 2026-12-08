@@ -17,7 +17,7 @@ const TABS = [
   { id: 'report', label: '월 정산', icon: 'report', mod: report },
 ];
 
-export const APP_VERSION = '2026.12.08-23';
+export const APP_VERSION = '2026.12.08-25';
 export const app = {
   tab: 'home',
   view: null,

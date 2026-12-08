@@ -6,6 +6,7 @@ import * as C from '../calc.js';
 import { editAccount } from './settings.js';
 import { chargeSheet, entrySheet } from './sheets.js';
 import { openEntry } from './entry.js';
+import { extraSheet } from './extra.js';
 
 const signed = (n) => (n < 0 ? '−' : '') + won(Math.abs(n)) + '원';
 
@@ -47,7 +48,8 @@ export function render(s) {
       ods.length ? h('div.sub', '마이너스 통장 ', h('span' + (odTotal < 0 ? '.over-text' : ''), signed(odTotal)),
         ` · 쓸 수 있는 돈 ${won(sum(ods, (a) => b[a.id] + Number(a.overdraftLimit)))}원`) : null,
       pays.length ? h('div.sub', `페이 머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`) : null,
-      cards.length ? h('div.sub', `카드 결제할 돈 ${won(cardTotal)}원`) : null),
+      cards.length ? h('div.sub', `카드 결제할 돈 ${won(cardTotal)}원`) : null,
+      h('button.btn.gray.wide', { style: { marginTop: '14px' }, onclick: () => extraSheet(C.currentMonth(s)?.key, { mode: 'move' }) }, '통장끼리 옮기기')),
     plainBanks.length ? [label('입출금', signed(sum(plainBanks, (a) => b[a.id]))), h('div.block.flat', plainBanks.map(bankRow))] : null,
     savings.length ? [label('저축·투자', signed(sum(savings, (a) => b[a.id]))), h('div.block.flat', savings.map(bankRow))] : null,
     banks.length ? null : h('div.block', h('div.empty-box', '설정에서 통장을 추가해 주세요')),
