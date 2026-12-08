@@ -3,7 +3,7 @@ import { store } from '../store.js';
 import { h, pushPage, openSheet, pickSheet, amountField, chip, dot, notice, confirmDialog, Keypad, sortable } from '../ui.js';
 import { won, today, uid, sum } from '../util.js';
 import * as C from '../calc.js';
-import { dateNav, pickPay, pickCategory, selectRow, payFields, ensurePayMoney, settleFields } from './sheets.js';
+import { dateNav, pickPay, pickCategory, selectRow, payFields, ensurePayMoney, settleFields, buildPay, splitPayFields, pay2Block } from './sheets.js';
 
 const chipCats = (s) => {
   const order = s.settings.chipOrder || [];
@@ -50,7 +50,7 @@ export function openEntry({ date, mode = 'spend', cat } = {}) {
       const combos = s.combos || [];
       const payA = C.acc(s, C.decodePay(d.pay).payId);
       const payP = C.payOfValue(s, d.pay);
-      const canMix = !back && payP && !C.decodePay(d.pay).ptsAll && selected.length <= 1;
+      const canMix = !back && payP && !C.decodePay(d.pay).ptsAll;
       const ptsHave = payP ? C.pointBalances(s)[payP.id] : 0;
 
       const catChips = h('div.chips', chipCats(s).map((c) => chip([dot(c.color), c.name], d.cats.includes(c.id), () => {
@@ -91,7 +91,7 @@ export function openEntry({ date, mode = 'spend', cat } = {}) {
                   h('span.sub', { style: { flex: 1 } }, `포인트로 같이 내기 · 있는 포인트 ${won(ptsHave)}`),
                   h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.mix = Math.min(ptsHave, d.amount); pg.render(); } }, '최대')),
                 amountField({ value: d.mix, replaceOnType: true, pinned: true, onChange: (v) => (d.mix = v) })) : null,
-              selected.length <= 1 ? pay2Block(s, d, pg) : null),
+              pay2Block(s, d, () => pg.render(), { pinned: true })),
           h('div.field', h('div.field-label', '메모'),
             h('input.input', { value: d.memo, placeholder: back ? '예: 통신비 쿠폰팩, 모두의 카드' : '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) })),
           !back && selected.length <= 1 ? settleFields(d, () => pg.render(), { pinned: true }) : null,
@@ -155,33 +155,25 @@ async function save(d, pg) {
     if (rest) parts.push({ categoryId: d.cats.at(-1), amount: rest });
   } else parts.push({ categoryId: d.cats[0], amount: d.amount });
 
-  // 포인트
+  // 결제수단 (첫 번째 + 포인트 + 두 번째) → 카테고리별로 비율대로 나눔
   const payP = C.payOfValue(s, d.pay);
   if (d.mix && payP && d.mix > C.pointBalances(s)[payP.id]) return notice('가진 포인트보다 많아요');
-  const fields = parts.map((p) => payFields(s, d.pay, p.amount, parts.length === 1 ? d.mix : 0));
+  const whole = buildPay(s, d, d.amount);
+  if (typeof whole === 'string') return notice(whole);
   const ptsAll = C.decodePay(d.pay).ptsAll;
   if (ptsAll && payP && d.amount > C.pointBalances(s)[payP.id]) {
     const ok = await confirmDialog({ title: '포인트가 모자라요', body: `있는 포인트 ${won(C.pointBalances(s)[payP.id])}보다 많아요. 그대로 저장할까요?`, ok: '저장' });
     if (!ok) return;
   }
-  // 정산 받을 돈
+  const fields = splitPayFields(whole, parts, d.amount);
+  // 정산 받을 돈 (카테고리 하나일 때)
   if (d.settleOn && d.settleExpect && parts.length === 1) {
     if (d.settleExpect >= d.amount) return notice('받을 돈이 낸 돈보다 많아요');
     fields[0].settle = { expect: d.settleExpect, got: [], done: false };
   }
-  // 두 번째 결제수단
-  if (d.split2 && d.pay2 && d.pay2Amt && parts.length === 1) {
-    if (d.pay2Amt > d.amount - (fields[0].pts || 0)) return notice('나눠 낸 금액이 너무 커요');
-    const p2 = C.decodePay(d.pay2);
-    if (p2.ptsAll) {
-      if (fields[0].ptsFrom && fields[0].ptsFrom !== p2.payId) return notice('포인트는 한 페이에서만 쓸 수 있어요');
-      fields[0].pts = (fields[0].pts || 0) + d.pay2Amt;
-      fields[0].ptsFrom = p2.payId;
-    } else Object.assign(fields[0], { pay2Id: p2.payId, pay2Via: p2.viaId, pay2Amt: d.pay2Amt });
-  }
   const noBal = isNoBal(s, d);
-  if (!noBal && !(await ensurePayMoney({ ...fields[0], pts: sum(fields, (f) => f.pts) + (fields[0].pay2Amt || 0) }, d.amount, d.date))) return;
-  if (!noBal && fields[0].pay2Id && !(await ensurePayMoney({ payId: fields[0].pay2Id, pts: d.amount - fields[0].pay2Amt }, d.amount, d.date))) return;
+  if (!noBal && !(await ensurePayMoney({ ...whole, pts: (whole.pts || 0) + (whole.pay2Amt || 0) }, d.amount, d.date))) return;
+  if (!noBal && whole.pay2Id && !(await ensurePayMoney({ payId: whole.pay2Id, pts: d.amount - whole.pay2Amt }, d.amount, d.date))) return;
 
   // 예정 지출과 맞는지
   let match = null;
@@ -323,23 +315,3 @@ export function noBalRow(s, d, rerender) {
       h('div.sub', '통장 잔고는 그대로 두고 예산에만 기록해요')));
 }
 
-// 두 결제수단으로 나눠 내기 (예: 네이버페이 머니 + 케이뱅크)
-function pay2Block(s, d, pg) {
-  if (!d.split2) {
-    return h('button.text-btn', { style: { fontSize: '14px', marginTop: '6px' }, onclick: () => { d.split2 = true; pg.render(); } }, '+ 다른 결제수단과 나눠 내기');
-  }
-  const first = Math.max(0, d.amount - (d.mix || 0) - (d.pay2Amt || 0));
-  const firstEl = h('b', won(first) + '원');
-  return h('div', { style: { background: 'var(--c-panel)', borderRadius: '14px', padding: '12px', marginTop: '10px' } },
-    h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '8px' } },
-      h('span.sub', { style: { flex: 1 } }, '두 번째 결제수단'),
-      h('button.text-btn.gray', { style: { fontSize: '13px', padding: 0 }, onclick: () => { d.split2 = false; d.pay2 = null; d.pay2Amt = 0; pg.render(); } }, '빼기')),
-    selectRow(dot(C.acc(s, C.decodePay(d.pay2).payId)?.color || '#ddd', 12), C.payValueLabel(s, d.pay2) || '고르기',
-      () => pickPay({ rich: true, value: d.pay2, onPick: (v) => { d.pay2 = v; pg.render(); } })),
-    h('div', { style: { marginTop: '8px' } },
-      amountField({ value: d.pay2Amt, replaceOnType: true, pinned: true, placeholder: '이 결제수단으로 낸 금액', onChange: (v) => {
-        d.pay2Amt = v;
-        firstEl.textContent = won(Math.max(0, d.amount - (d.mix || 0) - v)) + '원';
-      } })),
-    h('div.sub', { style: { marginTop: '6px' } }, `${C.payValueLabel(s, d.pay) || '첫 번째 결제수단'} `, firstEl));
-}

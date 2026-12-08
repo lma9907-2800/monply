@@ -1,5 +1,5 @@
 // 오프라인에서도 열리게: 앱 파일을 저장해 두고, 인터넷이 되면 새 버전으로 갱신
-const CACHE = 'monply-v22';
+const CACHE = 'monply-v23';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest',
   'css/tokens.css', 'css/app.css',

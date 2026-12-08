@@ -66,6 +66,52 @@ export function payFields(s, v, amount, mixPts = 0) {
   return { payId: d.payId, viaId: d.viaId, pts, ptsFrom: pts ? p.id : null };
 }
 
+// 결제수단 전체(첫 번째 + 포인트 + 두 번째) → 기록 칸. 잘못되면 문자열(안내)
+export function buildPay(s, d, amount) {
+  const f = { ...payFields(s, d.pay, amount, d.mix), pay2Id: null, pay2Via: null, pay2Amt: 0 };
+  if (d.split2 && d.pay2 && d.pay2Amt) {
+    if (d.pay2Amt > amount - (f.pts || 0)) return '나눠 낸 금액이 너무 커요';
+    const p2 = C.decodePay(d.pay2);
+    if (p2.ptsAll) {
+      if (f.ptsFrom && f.ptsFrom !== p2.payId) return '포인트는 한 페이에서만 쓸 수 있어요';
+      f.pts = (f.pts || 0) + d.pay2Amt;
+      f.ptsFrom = p2.payId;
+    } else Object.assign(f, { pay2Id: p2.payId, pay2Via: p2.viaId, pay2Amt: d.pay2Amt });
+  }
+  return f;
+}
+// 여러 카테고리로 나눌 때 결제수단 몫도 금액 비율대로 나눔
+export function splitPayFields(f, parts, total) {
+  let ptsLeft = f.pts || 0, p2Left = f.pay2Amt || 0;
+  return parts.map((p, i) => {
+    const last = i === parts.length - 1;
+    const pts = last ? ptsLeft : Math.round(((f.pts || 0) * p.amount) / total);
+    const p2 = last ? p2Left : Math.round(((f.pay2Amt || 0) * p.amount) / total);
+    ptsLeft -= pts; p2Left -= p2;
+    return { ...f, pts, ptsFrom: pts ? f.ptsFrom : null, pay2Amt: p2, pay2Id: p2 ? f.pay2Id : null, pay2Via: p2 ? f.pay2Via : null };
+  });
+}
+// 두 결제수단으로 나눠 내기 칸
+export function pay2Block(s, d, rerender, { pinned = false } = {}) {
+  if (!d.split2) {
+    return h('button.text-btn', { style: { fontSize: '14px', marginTop: '6px' }, onclick: () => { d.split2 = true; rerender(); } }, '+ 다른 결제수단과 나눠 내기');
+  }
+  const first = Math.max(0, (d.amount || 0) - (d.mix || 0) - (d.pay2Amt || 0));
+  const firstEl = h('b', won(first) + '원');
+  return h('div', { style: { background: 'var(--c-panel)', borderRadius: '14px', padding: '12px', marginTop: '10px' } },
+    h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: '8px' } },
+      h('span.sub', { style: { flex: 1 } }, '두 번째 결제수단'),
+      h('button.text-btn.gray', { style: { fontSize: '13px', padding: 0 }, onclick: () => { d.split2 = false; d.pay2 = null; d.pay2Amt = 0; rerender(); } }, '빼기')),
+    selectRow(dot(C.acc(s, C.decodePay(d.pay2).payId)?.color || '#ddd', 12), C.payValueLabel(s, d.pay2) || '고르기',
+      () => pickPay({ rich: true, value: d.pay2, onPick: (v) => { d.pay2 = v; rerender(); } })),
+    h('div', { style: { marginTop: '8px' } },
+      amountField({ value: d.pay2Amt, replaceOnType: true, pinned, placeholder: '이 결제수단으로 낸 금액', onChange: (v) => {
+        d.pay2Amt = v;
+        firstEl.textContent = won(Math.max(0, (d.amount || 0) - (d.mix || 0) - v)) + '원';
+      } })),
+    h('div.sub', { style: { marginTop: '6px' } }, `${C.payValueLabel(s, d.pay) || '첫 번째 결제수단'} `, firstEl));
+}
+
 // 페이 머니가 모자라면 충전할지 물어보기. 계속 진행하면 true
 export async function ensurePayMoney(f, amount, date) {
   const s = store.state;
@@ -227,27 +273,44 @@ export function moveBudget(key, fromId, toId, amount, { silent = false, memo = '
 // ---------- 지출 상세 (수정·삭제) ----------
 export function entrySheet(entry) {
   const s = store.state;
-  const d = { ...entry, pay: C.encodePay(entry), mix: entry.pts && entry.pts < entry.amount ? entry.pts : 0, settleOn: !!entry.settle, settleExpect: entry.settle?.expect || 0 };
+  const d = {
+    ...entry, pay: C.encodePay(entry),
+    mix: entry.pts && entry.pts < entry.amount ? entry.pts : 0,
+    settleOn: !!entry.settle, settleExpect: entry.settle?.expect || 0,
+    split2: !!entry.pay2Id, pay2: entry.pay2Id ? (entry.pay2Via ? `${entry.pay2Id}|${entry.pay2Via}` : entry.pay2Id) : null, pay2Amt: entry.pay2Amt || 0,
+    extra: [], // 카테고리 나누기: [{ categoryId, amount }]
+  };
   const isPlanned = entry.status === 'planned';
   const isBack = entry.kind === 'payback';
   return openSheet({
     title: isBack ? '페이백' : isPlanned ? '예정 지출' : '지출',
     render: (sh) => {
       const c = C.cat(s, d.categoryId);
+      const extraSum = sum(d.extra, (x) => x.amount || 0);
       return [
-        h('div.field', h('div.field-label', '금액'), amountField({ value: d.amount, onChange: (v) => (d.amount = v), replaceOnType: true })),
+        h('div.field', h('div.field-label', '금액'), amountField({ value: d.amount, onChange: (v) => (d.amount = v), onDone: () => sh.render(), replaceOnType: true })),
         h('div.field', h('div.field-label', '카테고리'),
-          selectRow(c ? dot(c.color, 12) : null, c?.name || '선택', () => pickCategory({ value: d.categoryId, onPick: (v) => { d.categoryId = v; sh.render(); } }))),
+          selectRow(c ? dot(c.color, 12) : null, c?.name || '선택', () => pickCategory({ value: d.categoryId, onPick: (v) => { d.categoryId = v; sh.render(); } })),
+          d.extra.length ? h('div.sub', { style: { marginTop: '6px' } }, `${c?.name || ''} `, h('b', won(Math.max(0, d.amount - extraSum)) + '원'), ' (나머지)') : null,
+          d.extra.map((x, i) => {
+            const xc = C.cat(s, x.categoryId);
+            return h('div.split-row',
+              h('button.chip', { style: { flex: '0 0 auto' }, onclick: () => pickCategory({ value: x.categoryId, onPick: (v) => { x.categoryId = v; sh.render(); } }) }, xc ? [dot(xc.color), xc.name] : '카테고리'),
+              amountField({ value: x.amount, replaceOnType: true, onChange: (v) => (x.amount = v), onDone: () => sh.render() }),
+              h('button.icon-btn', { onclick: () => { d.extra.splice(i, 1); sh.render(); }, 'aria-label': '빼기' }, '✕'));
+          }),
+          !isBack ? h('button.text-btn', { style: { fontSize: '14px', marginTop: '6px' }, onclick: () => { d.extra.push({ categoryId: null, amount: 0 }); sh.render(); } }, '+ 카테고리 나누기') : null),
         isBack
           ? h('div.field', h('div.field-label', '들어온 곳'), h('div.select-row', C.entryPayLabel(s, d)))
           : h('div.field', h('div.field-label', '결제수단'),
             selectRow(dot(C.acc(s, C.decodePay(d.pay).payId)?.color || '#ddd', 12), C.payValueLabel(s, d.pay) || '고르기', () => pickPay({ rich: true, value: d.pay, onPick: (v) => { d.pay = v; d.mix = 0; sh.render(); } })),
             C.payOfValue(s, d.pay) && !C.decodePay(d.pay).ptsAll ? h('div', { style: { marginTop: '8px' } }, h('div.sub', { style: { marginBottom: '6px' } }, '포인트로 같이 낸 금액'),
-              amountField({ value: d.mix, replaceOnType: true, onChange: (v) => (d.mix = v) })) : null),
+              amountField({ value: d.mix, replaceOnType: true, onChange: (v) => (d.mix = v) })) : null,
+            pay2Block(s, d, () => sh.render())),
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
         h('div.field', h('div.field-label', '메모'),
           h('input.input', { value: d.memo || '', placeholder: '메모', oninput: (e) => (d.memo = e.target.value) })),
-        !isBack ? settleFields(d, () => sh.render()) : null,
+        !isBack && !d.extra.length ? settleFields(d, () => sh.render()) : null,
         entry.settle ? h('div', { style: { background: 'var(--c-panel)', borderRadius: '14px', padding: '12px', marginBottom: '12px' } },
           h('div', { style: { display: 'flex', alignItems: 'center' } },
             h('div', { style: { flex: 1 } },
@@ -275,17 +338,33 @@ export function entrySheet(entry) {
           isPlanned ? h('button.btn.soft', { onclick: () => { sh.close(); completeSheet({ ...entry, amount: d.amount, date: d.date, memo: d.memo, categoryId: d.categoryId, ...payFields(store.state, d.pay, d.amount) }); } }, '완료하기') : null,
           h('button.btn', {
             onclick: () => {
+              const st0 = store.state;
+              const extras = d.extra.filter((x) => x.categoryId && x.amount);
+              const main = d.amount - sum(extras, (x) => x.amount);
+              if (main <= 0) return notice('나눈 금액이 전체보다 많아요');
+              let fields = null;
+              if (!isBack) {
+                const whole = buildPay(st0, d, d.amount);
+                if (typeof whole === 'string') return notice(whole);
+                fields = splitPayFields(whole, [{ amount: main }, ...extras], d.amount);
+              }
               sh.close();
               store.commit((st) => {
                 const e = st.entries.find((x) => x.id === entry.id);
                 C.shiftPreRebalance(st, e, -1);
-                Object.assign(e, { amount: d.amount, categoryId: d.categoryId, date: d.date, memo: d.memo, noBalance: d.noBalance || undefined });
-                if (d.settleOn && d.settleExpect && d.settleExpect < d.amount) e.settle = { got: [], done: false, ...(e.settle || {}), expect: d.settleExpect };
-                else if (!d.settleOn) delete e.settle;
+                const splitId = extras.length ? e.splitId || uid() : e.splitId;
+                Object.assign(e, { amount: main, categoryId: d.categoryId, date: d.date, memo: d.memo, noBalance: d.noBalance || undefined, splitId });
+                if (fields) Object.assign(e, fields[0]);
+                if (!extras.length && d.settleOn && d.settleExpect && d.settleExpect < main) e.settle = { got: [], done: false, ...(e.settle || {}), expect: d.settleExpect };
+                else if (!d.settleOn || extras.length) delete e.settle;
                 C.shiftPreRebalance(st, e, 1);
-                if (!isBack) Object.assign(e, payFields(st, d.pay, d.amount, d.mix));
+                extras.forEach((x, i) => {
+                  const n = { id: uid(), date: d.date, amount: x.amount, categoryId: x.categoryId, memo: d.memo, status: e.status, splitId, noBalance: d.noBalance || undefined, ...(fields ? fields[i + 1] : {}) };
+                  st.entries.push(n);
+                  C.shiftPreRebalance(st, n, 1);
+                });
               }, { undo: true });
-              notice('고쳤어요', { undo: () => store.undo() });
+              notice(extras.length ? `${extras.length + 1}개 카테고리로 나눴어요` : '고쳤어요', { undo: () => store.undo() });
             },
           }, '저장'))),
       ];
