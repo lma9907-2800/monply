@@ -32,7 +32,8 @@ export function render(s, app) {
   const after = (id) => {
     const x = st.by[id] || { budget: 0, spent: 0, left: 0 };
     if (!split) return { budget: showInit ? Number(init[id]) || 0 : x.budget, spent: x.spent };
-    return { budget: Number(reb.rest[id]) || 0, spent: x.spent - (Number(reb.spentAt[id]) || 0) };
+    // 다시 짠 뒤 예산 = 지금 예산 − 다시 짤 때까지 쓴 돈 (그 뒤 추가 편성·옮기기도 반영)
+    return { budget: x.budget - (Number(reb.spentAt[id]) || 0), spent: x.spent - (Number(reb.spentAt[id]) || 0) };
   };
   const afterTotal = sum(C.cats(s), (c) => after(c.id).budget);
   const afterSpent = sum(C.cats(s), (c) => after(c.id).spent);
@@ -136,6 +137,12 @@ function adjSheet(s, m) {
           .filter((id) => (Number(a.before?.[id]) || 0) !== (Number(a.after?.[id]) || 0));
         body = ids.map((id) => h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '14px', padding: '2px 0' } },
           h('span', name(id)), h('span.sub', `${won(a.before?.[id] || 0)} → `, h('b', { style: { color: 'var(--c-text)' } }, won(a.after?.[id] || 0)))));
+      } else if (a.kind === 'extra') {
+        title = `추가 편성 · +${won(a.amount)}${a.fromId ? ` (${C.payLabel(s, a.fromId)})` : a.source === 'new' ? ' (새로 들어온 돈)' : ''}`;
+        body = Object.entries(a.cats || {}).filter(([, v]) => v).map(([id, v]) => h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: '14px', padding: '2px 0' } },
+          h('span', name(id)), h('b', '+' + won(v))));
+      } else if (a.kind === 'move') {
+        title = `통장끼리 옮기기 · ${C.payLabel(s, a.fromAcc)} → ${C.payLabel(s, a.toAcc)} ${won(a.amount)}`;
       } else if (a.kind === 'week') {
         title = `주간 예산 바꾸기 · ${short(a.week)} 주 ${a.amount > 0 ? '+' : '−'}${won(Math.abs(a.amount))}`;
       } else {

@@ -355,3 +355,5 @@ select.input { appearance: none; -webkit-appearance: none; }
 .amt.inline .amt-clear { display: none; }
 
 .notice { touch-action: none; }
+
+.dialog-body { white-space: pre-line; }

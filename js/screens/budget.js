@@ -7,6 +7,7 @@ import * as C from '../calc.js';
 import { moveBudget } from './sheets.js';
 import { openWizard } from './wizard.js';
 import { renderWeekly } from './weekly.js';
+import { extraSheet } from './extra.js';
 
 export const ui = { key: null, group: null, view: 'week' };
 export const showBudget = (app, view = 'week') => { ui.view = view; ui.key = null; app.go('budget'); };
@@ -79,8 +80,8 @@ function menu(s, m) {
         h('div.pick-text', h('div', '예산 다시 짜기 · 처음 계획 고치기'), h('div.sub', '월급·이월금부터, 지금 값이 채워진 채로 다시 열어요'))),
       m.confirmed ? h('button.pick-row', { onclick: () => { sh.close(); openWizard({ key: m.key, mode: 'balance' }); } },
         h('div.pick-text', h('div', '잔고로 남은 기간 다시 짜기'), h('div.sub', '지금 통장 잔고에서 쓸 금액을 골라, 남은 날 예산만 다시 나눠요'))) : null,
-      h('button.pick-row', { onclick: () => { sh.close(); notice('추가 편성은 다음 업데이트에서 열려요'); } },
-        h('div.pick-text', h('div', '추가 편성'), h('div.sub', '돈이 들어왔거나 통장끼리 옮길 때 (준비 중)'))),
+      h('button.pick-row', { onclick: () => { sh.close(); extraSheet(m.key); } },
+        h('div.pick-text', h('div', '추가 편성'), h('div.sub', '통장 돈·새로 들어온 돈을 예산에 더하거나, 통장끼리 옮겨요'))),
       h('button.pick-row', { onclick: () => { sh.close(); openWizard(next ? { key: next.key } : { after: m }); } },
         h('div.pick-text', h('div', next ? `${monthLabel(next.key)} 예산 보기` : '다음 달 예산 짜기')))),
   });
