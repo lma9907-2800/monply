@@ -1,6 +1,7 @@
 // 잔고: 기록한 대로 늘고 줄어드는 통장·카드·페이 금액
 import { store } from '../store.js';
 import { h, dot, bar, pushPage } from '../ui.js';
+import { ICON } from '../icons.js';
 import { won, mdw, inRange, sum } from '../util.js';
 import * as C from '../calc.js';
 import { editAccount } from './settings.js';
@@ -42,18 +43,13 @@ export function render(s) {
   };
 
   return [
-    h('div.top', h('h1', '잔고')),
-    h('div.block.t-sum',
-      h('div.sub', '통장에 있는 돈'), h('div.big-num.u' + (total < 0 ? '.over-text' : ''), signed(total)),
-      ods.length ? h('div.sub', '마이너스 통장 ', h('span' + (odTotal < 0 ? '.over-text' : ''), signed(odTotal)),
-        ` · 쓸 수 있는 돈 ${won(sum(ods, (a) => b[a.id] + Number(a.overdraftLimit)))}원`) : null,
-      pays.length ? h('div.sub', `페이 머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`) : null,
-      cards.length ? h('div.sub', `카드 결제할 돈 ${won(cardTotal)}원`) : null,
-      h('button.btn.gray.wide', { style: { marginTop: '14px' }, onclick: () => extraSheet(C.currentMonth(s)?.key, { mode: 'move' }) }, '통장끼리 옮기기')),
+    h('div.top', h('h1', '잔고'),
+      h('button.icon-btn', { onclick: () => extraSheet(C.currentMonth(s)?.key, { mode: 'move' }), html: ICON.swap, 'aria-label': '통장끼리 옮기기' })),
+    h('div.block.t-sum', h('div.big-num.u' + (total + odTotal < 0 ? '.over-text' : ''), signed(total + odTotal))),
     plainBanks.length ? [label('입출금', signed(sum(plainBanks, (a) => b[a.id]))), h('div.block.flat', plainBanks.map(bankRow))] : null,
     savings.length ? [label('저축·투자', signed(sum(savings, (a) => b[a.id]))), h('div.block.flat', savings.map(bankRow))] : null,
     banks.length ? null : h('div.block', h('div.empty-box', '설정에서 통장을 추가해 주세요')),
-    ods.length ? [h('div.section-label', '마이너스 통장'), h('div.block.flat', ods.map(bankRow))] : null,
+    ods.length ? [label('마이너스 통장', signed(odTotal)), h('div.block.flat', ods.map(bankRow))] : null,
     pays.length ? [
       label('페이', `머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`),
       h('div.block.flat', pays.map((a) => h('div.list-row',

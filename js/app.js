@@ -8,6 +8,7 @@ import * as budget from './screens/budget.js';
 import * as balance from './screens/balance.js';
 import * as report from './screens/report.js';
 import { startOnboarding } from './screens/onboarding.js';
+import { openSettings } from './screens/settings.js';
 
 const TABS = [
   { id: 'home', label: '홈', icon: 'home', mod: home },
@@ -17,7 +18,7 @@ const TABS = [
   { id: 'report', label: '월 정산', icon: 'report', mod: report },
 ];
 
-export const APP_VERSION = '2026.12.08-25';
+export const APP_VERSION = '2026.12.08-26';
 export const app = {
   tab: 'home',
   view: null,
@@ -31,6 +32,9 @@ export const app = {
     const t = TABS.find((x) => x.id === this.tab);
     const st = this.view.scrollTop;
     this.view.replaceChildren(...[t.mod.render(store.state, this)].flat(Infinity).filter(Boolean));
+    // 모든 탭 상단에 설정 버튼
+    const top = this.view.querySelector(':scope > .top');
+    if (top && !top.querySelector('[aria-label="설정"]')) top.append(h('button.icon-btn', { onclick: () => openSettings(), html: ICON.gear, 'aria-label': '설정' }));
     this.view.scrollTop = st;
     this.bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === this.tab));
   },
