@@ -90,10 +90,11 @@ export function render(s, app) {
           ? h('button.circle', { onclick: (ev) => { ev.stopPropagation(); completeSheet(e); }, 'aria-label': '완료하기' })
           : catBadge(c),
         h('button.grow', { style: { textAlign: 'left' }, onclick: () => entrySheet(e) },
-          h('div.ellipsis', e.memo || c?.name || (e.kind === 'payback' ? '페이백' : '기타'), e.kind === 'payback' ? h('span.tag', '페이백') : null, e.noBalance ? h('span.tag', '잔고 반영됨') : null, late ? h('span.tag.warn', '확인 필요') : null, e.splitId ? h('span.tag', '나눔') : null),
+          h('div.ellipsis', e.memo || c?.name || (e.kind === 'payback' ? '페이백' : '기타'), e.kind === 'payback' ? h('span.tag', '페이백') : null, e.noBalance ? h('span.tag', '잔고 반영됨') : null, e.settle ? h('span.tag' + (e.settle.done ? '' : '.warn'), e.settle.done ? '정산 끝' : '정산 대기') : null, late ? h('span.tag.warn', '확인 필요') : null, e.splitId ? h('span.tag', '나눔') : null),
           h('div.sub.ellipsis', [c?.name, C.entryPayLabel(s, e)].filter(Boolean).join(' · '))),
         h('button.amt-col' + (e.kind === 'payback' ? '.ok-text' : ''), { onclick: () => entrySheet(e) },
           (e.kind === 'payback' ? '+' : '') + won(e.amount),
+          e.settle ? h('div.sub', { style: { fontWeight: 400, textAlign: 'right' } }, '내 몫 ' + won(C.myShare(e))) : null,
           e.plannedAmount && e.plannedAmount !== e.amount ? h('div.sub', { style: { fontWeight: 400, textAlign: 'right' } }, '예정 ' + won(e.plannedAmount)) : null)));
     }
   }

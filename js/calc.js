@@ -59,6 +59,7 @@ export function entryPayLabel(s, e) {
   }
   let t = payValueLabel(s, encodePay(e));
   if (e.pts && e.pts < e.amount) t += ` + 포인트 ${e.pts.toLocaleString('ko-KR')}`;
+  if (e.pay2Id && e.pay2Amt) t += ` + ${e.pay2Via ? `${acc(s, e.pay2Via)?.name} · ` : ''}${payLabel(s, e.pay2Id)} ${Number(e.pay2Amt).toLocaleString('ko-KR')}`;
   return t;
 }
 // 잔고로 다시 짜기 '전'에 쓴 돈인데 나중에 기록한 경우: 그 예산·쓴 돈 기록에 더해 줌
@@ -76,8 +77,16 @@ export function shiftPreRebalance(st, e, sign) {
   if (m.rebalance?.spentAt) m.rebalance.spentAt[e.categoryId] = (Number(m.rebalance.spentAt[e.categoryId]) || 0) + v;
   return v;
 }
-// 예산에 잡히는 금액 (페이백은 빼기)
-export const budgetAmount = (e) => (e.kind === 'payback' ? -e.amount : e.amount);
+// 정산(더치페이): 받을 돈은 처음부터 내 몫에서 빼고, 다 받으면 실제 받은 만큼으로
+export const settleGot = (e) => sum(e.settle?.got || [], (g) => g.amount);
+export const myShare = (e) => {
+  if (!e.settle) return e.amount;
+  return e.amount - (e.settle.done ? settleGot(e) : Math.max(Number(e.settle.expect) || 0, settleGot(e)));
+};
+export const settleLeft = (e) => (e.settle && !e.settle.done ? Math.max(0, (Number(e.settle.expect) || 0) - settleGot(e)) : 0);
+export const pendingSettles = (s) => s.entries.filter((e) => e.status === 'done' && e.settle && !e.settle.done);
+// 예산에 잡히는 금액 (페이백은 빼기, 정산은 내 몫만)
+export const budgetAmount = (e) => (e.kind === 'payback' ? -e.amount : myShare(e));
 
 // 결제수단 → 실제로 돈이 빠지는 통장
 export const bankOfPay = (s, payId) => {
@@ -100,9 +109,14 @@ export function balances(s) {
       if (!e.toPts && e.toId) b[e.toId] = (b[e.toId] || 0) + e.amount;
       continue;
     }
-    const cash = e.amount - (Number(e.pts) || 0);
+    // 두 결제수단으로 나눠 낸 경우: 두 번째 결제수단 몫(pay2Amt)은 따로
+    const p2 = Number(e.pay2Amt) || 0;
+    const cash = e.amount - (Number(e.pts) || 0) - p2;
     const a = acc(s, e.payId);
     if (a && cash) b[a.id] += a.type === 'credit' ? cash : -cash;
+    const a2 = acc(s, e.pay2Id);
+    if (a2 && p2) b[a2.id] = (b[a2.id] || 0) + (a2.type === 'credit' ? p2 : -p2);
+    for (const g of e.settle?.got || []) if (g.toId) b[g.toId] = (b[g.toId] || 0) + g.amount;
     if (e.toId && b[e.toId] !== undefined) b[e.toId] += e.amount;
   }
   for (const l of s.ledger) {
@@ -251,7 +265,8 @@ export function cardPeriod(card, payYm) {
   return { start, end };
 }
 export const cardUsage = (s, cardId, p) =>
-  sum(s.entries.filter((e) => e.payId === cardId && e.kind !== 'payback' && !e.noBalance && e.status === 'done' && inRange(e.date, p.start, p.end)), (e) => e.amount - (Number(e.pts) || 0));
+  sum(s.entries.filter((e) => (e.payId === cardId || e.pay2Id === cardId) && e.kind !== 'payback' && !e.noBalance && e.status === 'done' && inRange(e.date, p.start, p.end)),
+    (e) => (e.payId === cardId ? e.amount - (Number(e.pts) || 0) - (Number(e.pay2Amt) || 0) : 0) + (e.pay2Id === cardId ? Number(e.pay2Amt) || 0 : 0));
 export function cardNow(card, t = today()) {
   for (let k = 0; k < 4; k++) {
     const payYm = ym(addMonths(t.slice(0, 8) + '01', k));

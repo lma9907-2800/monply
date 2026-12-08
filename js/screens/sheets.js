@@ -1,7 +1,7 @@
 // 여러 화면에서 같이 쓰는 시트들
 import { store } from '../store.js';
 import { h, openSheet, pickSheet, confirmDialog, notice, amountField, catBadge, dot, chip, Keypad } from '../ui.js';
-import { won, signWon, mdw, addDays, today, uid, short } from '../util.js';
+import { won, signWon, mdw, addDays, today, uid, short, sum } from '../util.js';
 import * as C from '../calc.js';
 
 // ---------- 날짜 ‹ › (가운데 누르면 달력) ----------
@@ -227,7 +227,7 @@ export function moveBudget(key, fromId, toId, amount, { silent = false } = {}) {
 // ---------- 지출 상세 (수정·삭제) ----------
 export function entrySheet(entry) {
   const s = store.state;
-  const d = { ...entry, pay: C.encodePay(entry), mix: entry.pts && entry.pts < entry.amount ? entry.pts : 0 };
+  const d = { ...entry, pay: C.encodePay(entry), mix: entry.pts && entry.pts < entry.amount ? entry.pts : 0, settleOn: !!entry.settle, settleExpect: entry.settle?.expect || 0 };
   const isPlanned = entry.status === 'planned';
   const isBack = entry.kind === 'payback';
   return openSheet({
@@ -247,6 +247,13 @@ export function entrySheet(entry) {
         h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
         h('div.field', h('div.field-label', '메모'),
           h('input.input', { value: d.memo || '', placeholder: '메모', oninput: (e) => (d.memo = e.target.value) })),
+        !isBack ? settleFields(d, () => sh.render()) : null,
+        entry.settle ? h('div', { style: { background: 'var(--c-panel)', borderRadius: '14px', padding: '12px', marginBottom: '12px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center' } },
+            h('div', { style: { flex: 1 } },
+              h('div', entry.settle.done ? '정산 끝' : `받을 돈 ${won(C.settleLeft(entry))}원`),
+              h('div.sub', `받은 돈 ${won(C.settleGot(entry))}원 · 내 몫 ${won(C.myShare(entry))}원`)),
+            !entry.settle.done ? h('button.btn.small', { onclick: () => { sh.close(); receiveSheet(entry); } }, '받았어요') : null)) : null,
         !isPlanned && !isBack ? h('button.check-row', { style: { width: '100%' }, onclick: () => { d.noBalance = !d.noBalance; sh.render(); } },
           h('span.checkbox' + (d.noBalance ? '.on' : ''), d.noBalance ? '✓' : ''),
           h('div', { style: { flex: 1, textAlign: 'left' } }, h('div', '잔고에 이미 반영된 지출'), h('div.sub', '통장 잔고는 그대로 두고 예산에만 기록해요'))) : null,
@@ -273,6 +280,8 @@ export function entrySheet(entry) {
                 const e = st.entries.find((x) => x.id === entry.id);
                 C.shiftPreRebalance(st, e, -1);
                 Object.assign(e, { amount: d.amount, categoryId: d.categoryId, date: d.date, memo: d.memo, noBalance: d.noBalance || undefined });
+                if (d.settleOn && d.settleExpect && d.settleExpect < d.amount) e.settle = { got: [], done: false, ...(e.settle || {}), expect: d.settleExpect };
+                else if (!d.settleOn) delete e.settle;
                 C.shiftPreRebalance(st, e, 1);
                 if (!isBack) Object.assign(e, payFields(st, d.pay, d.amount, d.mix));
               }, { undo: true });
@@ -355,3 +364,89 @@ export function confirmCard(s, it, { compact = false } = {}) {
 }
 
 export { signWon, catBadge };
+
+// ---------- 정산 (더치페이) ----------
+export function settlesSheet() {
+  return openSheet({
+    title: '받을 정산',
+    render: (sh) => {
+      const s = store.state;
+      const list = C.pendingSettles(s).sort((a, b) => (a.date < b.date ? -1 : 1));
+      if (!list.length) return h('div.empty-box', '받을 정산이 없어요');
+      return [
+        h('div.sub', { style: { marginBottom: '8px' } }, `${list.length}건 · ${won(sum(list, C.settleLeft))}원`),
+        list.map((e) => {
+          const c = C.cat(s, e.categoryId);
+          return h('div.row',
+            dot(c?.color || '#ccc', 10),
+            h('button.grow', { style: { textAlign: 'left' }, onclick: () => { sh.close(); entrySheet(e); } },
+              h('div.ellipsis', e.memo || c?.name), h('div.sub', `${short(e.date)} · 낸 돈 ${won(e.amount)} · 내 몫 ${won(C.myShare(e))}`)),
+            h('div', { style: { textAlign: 'right' } },
+              h('div', { style: { fontWeight: 700 } }, won(C.settleLeft(e))),
+              h('button.btn.small', { style: { marginTop: '4px' }, onclick: () => { sh.close(); receiveSheet(e); } }, '받았어요')));
+        }),
+      ];
+    },
+  });
+}
+
+export function receiveSheet(entry) {
+  const s = store.state;
+  const def = C.bankOfPay(s, entry.payId) || C.salaryAcc(s)?.id;
+  const d = { amount: C.settleLeft(entry), toId: def, date: today(), done: true };
+  return openSheet({
+    title: `${entry.memo || C.cat(s, entry.categoryId)?.name || ''} 정산`,
+    render: (sh) => {
+      const to = C.acc(store.state, d.toId);
+      return [
+        h('div.sub', { style: { marginBottom: '12px' } }, `받을 돈 ${won(C.settleLeft(entry))}원 · 낸 돈 ${won(entry.amount)}원`),
+        h('div.field', h('div.field-label', '받은 금액'), amountField({ value: d.amount, replaceOnType: true, onChange: (v) => (d.amount = v) })),
+        h('div.field', h('div.field-label', '들어온 곳'),
+          selectRow(dot(to?.color || '#ddd', 12), to ? C.payLabel(store.state, to.id) : '고르기',
+            () => pickAccount({ value: d.toId, types: ['bank', 'saving', 'pay'], onPick: (v) => { d.toId = v; sh.render(); } }))),
+        h('div.field', h('div.field-label', '날짜'), dateNav(d.date, (v) => { d.date = v; sh.render(); })),
+        h('button.check-row', { style: { width: '100%' }, onclick: () => { d.done = !d.done; sh.render(); } },
+          h('span.checkbox' + (d.done ? '.on' : ''), d.done ? '✓' : ''),
+          h('div', { style: { flex: 1, textAlign: 'left' } }, h('div', '정산 끝'), h('div.sub', '끄면 나머지를 나중에 더 받아요'))),
+        h('div.bottom-cta', h('div.btn-row',
+          h('button.btn.gray', {
+            style: { flex: '0 0 auto', padding: '0 14px' },
+            onclick: () => {
+              sh.close();
+              store.commit((st) => { st.entries.find((x) => x.id === entry.id).settle.done = true; }, { undo: true });
+              notice('정산을 끝냈어요. 못 받은 돈은 내 몫으로 잡혀요', { undo: () => store.undo() });
+            },
+          }, '못 받았어요'),
+          h('button.btn', {
+            onclick: () => {
+              if (!d.amount) return notice('받은 금액을 적어 주세요');
+              if (!d.toId) return notice('들어온 곳을 골라 주세요');
+              sh.close();
+              store.commit((st) => {
+                const e = st.entries.find((x) => x.id === entry.id);
+                e.settle.got = [...(e.settle.got || []), { id: uid(), date: d.date, amount: d.amount, toId: d.toId }];
+                if (d.done) e.settle.done = true;
+              }, { undo: true });
+              notice(`${won(d.amount)}원 받았어요`, { undo: () => store.undo() });
+            },
+          }, '받았어요'))),
+      ];
+    },
+  });
+}
+
+// 지출 기록·수정 화면의 정산 칸
+export function settleFields(d, rerender, { pinned = false } = {}) {
+  const on = !!d.settleOn;
+  const amt = Number(d.amount) || 0;
+  return h('div', { style: { margin: '4px 0 14px' } },
+    h('button.check-row', { style: { width: '100%' }, onclick: () => { d.settleOn = !on; rerender(); } },
+      h('span.checkbox' + (on ? '.on' : ''), on ? '✓' : ''),
+      h('div', { style: { flex: 1, textAlign: 'left' } }, h('div', '정산 받을 돈 있어요'), h('div.sub', '받을 돈은 빼고 내 몫만 예산에 잡혀요'))),
+    on ? h('div', { style: { background: 'var(--c-panel)', borderRadius: '14px', padding: '12px' } },
+      h('div.chips', { style: { marginBottom: '8px' } }, [2, 3, 4, 5].map((n) =>
+        chip(`${n}명 나누기`, false, () => { d.settleExpect = amt - Math.round(amt / n / 10) * 10; rerender(); }, { style: { background: 'var(--c-surface)' } }))),
+      amountField({ value: d.settleExpect || 0, replaceOnType: true, pinned, placeholder: '받을 금액', onChange: (v) => { d.settleExpect = v; mine.textContent = `내 몫 ${won(Math.max(0, amt - v))}원`; } }),
+      (mine = h('div.sub', { style: { marginTop: '6px' } }, `내 몫 ${won(Math.max(0, amt - (d.settleExpect || 0)))}원`))) : null);
+  var mine; // eslint-disable-line no-var
+}

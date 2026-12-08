@@ -14,6 +14,9 @@ export function render(s) {
   const pt = C.pointBalances(s);
   const isOd = (a) => a.type === 'bank' && Number(a.overdraftLimit) > 0;
   const banks = C.accs(s).filter((a) => (a.type === 'bank' || a.type === 'saving') && !isOd(a));
+  const plainBanks = banks.filter((a) => a.type === 'bank');
+  const savings = banks.filter((a) => a.type === 'saving');
+  const label = (t, right) => h('div.section-label', { style: { display: 'flex' } }, h('span', { style: { flex: 1 } }, t), right ? h('span', { style: { color: 'var(--c-text)' } }, right) : null);
   const ods = C.accs(s).filter(isOd);
   const odTotal = sum(ods, (a) => b[a.id]);
   const pays = C.accs(s, 'pay');
@@ -45,10 +48,12 @@ export function render(s) {
         ` · 쓸 수 있는 돈 ${won(sum(ods, (a) => b[a.id] + Number(a.overdraftLimit)))}원`) : null,
       pays.length ? h('div.sub', `페이 머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`) : null,
       cards.length ? h('div.sub', `카드 결제할 돈 ${won(cardTotal)}원`) : null),
-    banks.length ? h('div.block.flat', banks.map(bankRow)) : h('div.block', h('div.empty-box', '설정에서 통장을 추가해 주세요')),
+    plainBanks.length ? [label('입출금', signed(sum(plainBanks, (a) => b[a.id]))), h('div.block.flat', plainBanks.map(bankRow))] : null,
+    savings.length ? [label('저축·투자', signed(sum(savings, (a) => b[a.id]))), h('div.block.flat', savings.map(bankRow))] : null,
+    banks.length ? null : h('div.block', h('div.empty-box', '설정에서 통장을 추가해 주세요')),
     ods.length ? [h('div.section-label', '마이너스 통장'), h('div.block.flat', ods.map(bankRow))] : null,
     pays.length ? [
-      h('div.section-label', '페이'),
+      label('페이', `머니 ${won(payTotal)}원 · 포인트 ${won(ptTotal)}`),
       h('div.block.flat', pays.map((a) => h('div.list-row',
         dot(a.color || '#C9CFD6', 12),
         h('button.grow', { style: { textAlign: 'left' }, onclick: () => openPay(a.id) },
@@ -56,7 +61,7 @@ export function render(s) {
         h('button.btn.soft.small', { onclick: () => chargeSheet(a.id) }, '충전'),
         h('button.chev', { onclick: () => openPay(a.id), style: { padding: '0 4px' } }, '›')))),
     ] : null,
-    cards.length ? [h('div.section-label', '신용카드 · 아직 안 낸 금액'), h('div.block.flat', cards.map((a) =>
+    cards.length ? [label('신용카드 · 아직 안 낸 금액', won(cardTotal) + '원'), h('div.block.flat', cards.map((a) =>
       h('button.list-row', { onclick: () => editAccount(a.id) },
         dot(a.color || '#C9CFD6', 12),
         h('div.grow', h('div', a.name), h('div.sub', a.payDay ? `매달 ${a.payDay}일 결제` : '')),
@@ -82,11 +87,13 @@ export function openPay(id) {
       for (const e of s.entries) {
         if (e.status !== 'done') continue;
         if (e.kind === 'payback' && (e.toPts === id || e.toId === id)) rows.push({ date: e.date, label: e.memo || '페이백', sub: e.toPts ? '포인트 적립' : '머니 페이백', amt: e.amount, plus: true, e });
-        else if (e.kind !== 'payback' && (e.payId === id || e.viaId === id || e.ptsFrom === id)) {
+        else if (e.kind !== 'payback' && (e.payId === id || e.viaId === id || e.ptsFrom === id || e.pay2Id === id || e.pay2Via === id)) {
           const parts = [];
           if (e.viaId === id) parts.push(C.payLabel(s, e.payId));
           else if (e.payId === id && e.amount - (e.pts || 0) > 0) parts.push('머니 ' + won(e.amount - (e.pts || 0)));
           if (e.ptsFrom === id && e.pts) parts.push('포인트 ' + won(e.pts));
+          if (e.pay2Id === id && e.pay2Amt) parts.push('머니 ' + won(e.pay2Amt));
+          if (e.pay2Via === id) parts.push(C.payLabel(s, e.pay2Id) + ' ' + won(e.pay2Amt));
           rows.push({ date: e.date, label: e.memo || C.cat(s, e.categoryId)?.name || '지출', sub: parts.join(' + '), amt: e.amount, e });
         }
       }

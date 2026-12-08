@@ -2,9 +2,9 @@
 import { store, exportBackup } from '../store.js';
 import { h, bar, bar2, dot, catBadge, pickSheet, notice } from '../ui.js';
 import { ICON } from '../icons.js';
-import { won, today, short, diffDays, monthLabel, addDays, md, inRange } from '../util.js';
+import { won, today, short, diffDays, monthLabel, addDays, md, inRange, sum } from '../util.js';
 import * as C from '../calc.js';
-import { confirmCard, completeSheet } from './sheets.js';
+import { confirmCard, completeSheet, settlesSheet } from './sheets.js';
 import { openEntry } from './entry.js';
 import { openSettings } from './settings.js';
 import { openWizard } from './wizard.js';
@@ -36,6 +36,15 @@ export function render(s, app) {
         onclick: () => { showAllConfirm = !showAllConfirm; app.render(); },
       }, showAllConfirm ? '접기' : `${items.length - 2}건 더 보기`));
     }
+  }
+
+  // 받을 정산
+  const settles = C.pendingSettles(s);
+  if (settles.length) {
+    out.push(h('button.banner', { style: { width: 'calc(100% - 32px)', textAlign: 'left' }, onclick: () => settlesSheet() },
+      h('span', '🤝'),
+      h('span', { style: { flex: 1 } }, `받을 정산 ${settles.length}건 · `, h('b', won(sum(settles, C.settleLeft)) + '원')),
+      h('span.chev', '›')));
   }
 
   // 백업 알림
