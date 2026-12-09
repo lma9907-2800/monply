@@ -166,7 +166,7 @@ export function render(s, app) {
       h('div.block-title', '카드 실적'),
       cards.map((card) => {
         const p = C.cardNow(card, t);
-        const used = p ? C.cardUsage(s, card.id, p) : 0;
+        const used = p ? C.cardUsageAll(s, card, p, p.payYm) : 0;
         const target = Number(card.perfTarget);
         return h('div', { style: { padding: '6px 0' } },
           h('div', { style: { display: 'flex', justifyContent: 'space-between', marginBottom: '6px' } },

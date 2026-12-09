@@ -284,6 +284,15 @@ export function cardPeriod(card, payYm) {
 export const cardUsage = (s, cardId, p) =>
   sum(s.entries.filter((e) => (e.payId === cardId || e.pay2Id === cardId) && e.kind !== 'payback' && !e.noBalance && e.status === 'done' && inRange(e.date, p.start, p.end)),
     (e) => (e.payId === cardId ? e.amount - (Number(e.pts) || 0) - (Number(e.pay2Amt) || 0) : 0) + (e.pay2Id === cardId ? Number(e.pay2Amt) || 0 : 0));
+// 앱 쓰기 전에 적어 둔 사용 금액(지난달·이번 달)을 그 결제월에 더한 사용액
+export function cardUsageAll(s, card, p, payYm) {
+  let amount = cardUsage(s, card.id, p);
+  if (card.prevPayYm) {
+    if (payYm === card.prevPayYm) amount += Number(card.openPrev) || 0;
+    if (payYm === card.curPayYm) amount += Number(card.openCur) || 0;
+  } else if (card.since && p.end < card.since) amount += Number(card.opening) || 0;
+  return amount;
+}
 export function cardNow(card, t = today()) {
   for (let k = 0; k < 4; k++) {
     const payYm = ym(addMonths(t.slice(0, 8) + '01', k));
@@ -339,11 +348,7 @@ export function confirmItems(s, t = today()) {
       const key = `c:${card.id}:${payYm}`;
       if (snooze[key] && snooze[key] > t) continue;
       const p = cardPeriod(card, payYm);
-      let amount = cardUsage(s, card.id, p);
-      if (card.prevPayYm) {
-        if (payYm === card.prevPayYm) amount += Number(card.openPrev) || 0;
-        if (payYm === card.curPayYm) amount += Number(card.openCur) || 0;
-      } else if (card.since && p.end < card.since) amount += Number(card.opening) || 0;
+      const amount = cardUsageAll(s, card, p, payYm);
       out.push({ type: 'card', key, card, payYm, period: p, amount, date: due, late: diffDays(due, t) > 3 });
     }
   }
