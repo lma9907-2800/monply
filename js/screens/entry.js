@@ -3,7 +3,7 @@ import { store } from '../store.js';
 import { h, pushPage, openSheet, pickSheet, amountField, chip, dot, notice, confirmDialog, Keypad, sortable } from '../ui.js';
 import { won, today, uid, sum } from '../util.js';
 import * as C from '../calc.js';
-import { dateNav, pickPay, pickCategory, selectRow, payFields, ensurePayMoney, settleFields, buildPay, splitPayFields, pay2Block } from './sheets.js';
+import { dateNav, pickPay, pickCategory, selectRow, payFields, ensurePayMoney, settleFields, buildPay, splitPayFields, pay2Block, pickAccount } from './sheets.js';
 
 const chipCats = (s) => {
   const order = s.settings.chipOrder || [];
@@ -91,6 +91,7 @@ export function openEntry({ date, mode = 'spend', cat } = {}) {
                   h('span.sub', { style: { flex: 1 } }, `포인트로 같이 내기 · 있는 포인트 ${won(ptsHave)}`),
                   h('button.text-btn', { style: { fontSize: '14px' }, onclick: () => { d.mix = Math.min(ptsHave, d.amount); pg.render(); } }, '최대')),
                 amountField({ value: d.mix, replaceOnType: true, pinned: true, onChange: (v) => (d.mix = v) })) : null,
+              chargeBlock(s, d, () => pg.render()),
               pay2Block(s, d, () => pg.render(), { pinned: true })),
           h('div.field', h('div.field-label', '메모'),
             h('input.input', { value: d.memo, placeholder: back ? '예: 통신비 쿠폰팩, 모두의 카드' : '어디서 썼나요? (선택)', onfocus: () => Keypad.close(), oninput: (e) => (d.memo = e.target.value) })),
@@ -172,7 +173,11 @@ async function save(d, pg) {
     fields[0].settle = { expect: d.settleExpect, got: [], done: false };
   }
   const noBal = isNoBal(s, d);
-  if (!noBal && !(await ensurePayMoney({ ...whole, pts: (whole.pts || 0) + (whole.pay2Amt || 0) }, d.amount, d.date))) return;
+  const chg = noBal ? null : chargeInfo(s, d);
+  if (chg?.on && !chg.amount) return notice('충전 금액을 적어 주세요');
+  if (chg?.on && !chg.from) return notice('충전한 통장을 골라 주세요');
+  const chargeRec = chg?.on ? { id: uid(), kind: 'transfer', charge: true, date: d.date, fromId: chg.from.id, toId: chg.pay.id, amount: chg.amount, memo: '충전' } : null;
+  if (!noBal && !chargeRec && !(await ensurePayMoney({ ...whole, pts: (whole.pts || 0) + (whole.pay2Amt || 0) }, d.amount, d.date))) return;
   if (!noBal && whole.pay2Id && !(await ensurePayMoney({ payId: whole.pay2Id, pts: d.amount - whole.pay2Amt }, d.amount, d.date))) return;
 
   // 예정 지출과 맞는지
@@ -191,6 +196,7 @@ async function save(d, pg) {
   }
   const splitId = parts.length > 1 ? uid() : null;
   store.commit((st) => {
+    if (chargeRec) st.ledger.push(chargeRec);
     if (match) {
       const e = st.entries.find((x) => x.id === match.id);
       Object.assign(e, { status: 'done', plannedAmount: e.amount, amount: parts[0].amount, date: d.date, ...fields[0], memo: d.memo || e.memo, noBalance: noBal || undefined });
@@ -315,3 +321,42 @@ export function noBalRow(s, d, rerender) {
       h('div.sub', '통장 잔고는 그대로 두고 예산에만 기록해요')));
 }
 
+
+// 페이 충전하고 결제: 내 통장 → 페이 충전을 지출과 같이 기록
+function chargeInfo(s, d) {
+  const { payId, viaId, ptsAll } = C.decodePay(d.pay);
+  const pay = C.acc(s, payId);
+  if (!pay || pay.type !== 'pay' || viaId || ptsAll) return null;
+  const cash = Math.max(0, d.amount - (d.mix || 0) - (d.pay2 ? d.pay2Amt || 0 : 0));
+  const have = C.balances(s)[pay.id] || 0;
+  const unit = Number(pay.chargeUnit) || 10000;
+  const from = C.acc(s, d.chgFrom ?? pay.chargeFromId);
+  const auto = cash > have ? Math.ceil((cash - have) / unit) * unit : unit;
+  const amount = d.chgTouched ? d.chgAmt || 0 : auto;
+  const on = d.chgOn ?? (cash > have && !!from);
+  return { pay, from, cash, have, unit, amount, on };
+}
+function chargeBlock(s, d, rerender) {
+  if (isNoBal(s, d)) return null;
+  const c = chargeInfo(s, d);
+  if (!c) return null;
+  const row = h('button.check-row', { style: { width: '100%', marginTop: '10px' }, onclick: () => { d.chgOn = !c.on; rerender(); } },
+    h('span.checkbox' + (c.on ? '.on' : ''), c.on ? '✓' : ''),
+    h('div', { style: { flex: 1, textAlign: 'left' } },
+      h('div', '충전하고 결제했어요'),
+      h('div.sub', `지금 머니 ${won(c.have)}원`)));
+  if (!c.on) return row;
+  const amt = amountField({ value: c.amount, replaceOnType: true, pinned: true, onChange: (v) => { d.chgAmt = v; d.chgTouched = true; }, onDone: rerender });
+  const after = c.have + c.amount - c.cash;
+  return h('div', row,
+    h('div.charge-box',
+      h('div.field-label', '충전 금액'), amt,
+      h('div.chips', { style: { marginTop: '8px' } },
+        [10000, 50000].map((v) => chip('+' + v / 10000 + '만', false, () => { d.chgAmt = c.amount + v; d.chgTouched = true; rerender(); })),
+        chip('지우기', false, () => { d.chgAmt = 0; d.chgTouched = true; rerender(); })),
+      h('div.field-label', { style: { marginTop: '12px' } }, '충전한 통장'),
+      selectRow(dot(c.from?.color || '#ddd', 12), c.from ? C.payLabel(s, c.from.id) : '고르기',
+        () => pickAccount({ value: c.from?.id, types: ['bank'], title: '충전한 통장', onPick: (v) => { d.chgFrom = v; rerender(); } })),
+      h('div.sub' + (after < 0 ? '.over-text' : ''), { style: { marginTop: '10px' } },
+        after < 0 ? `머니가 ${won(-after)}원 모자라요` : `결제하고 남는 머니 ${won(after)}원`)));
+}

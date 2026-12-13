@@ -365,3 +365,7 @@ select.input { appearance: none; -webkit-appearance: none; }
 .mini-stats > div + div { box-shadow: -1px 0 0 var(--c-line, #E5E8EB); }
 .mini-stats span { font-size: 12px; color: var(--c-text3); }
 .mini-stats b { font-size: 14px; font-weight: 600; color: var(--c-text2); }
+
+.charge-box { background: var(--c-panel); border-radius: 14px; padding: 12px; margin-top: 6px; }
+.charge-box > *:not(.chips):not(.sub):not(.field-label) { background: var(--c-card); }
+.charge-box .chip { background: var(--c-card); }
